@@ -25,18 +25,23 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
             left join PerfilAluno perfil on perfil.usuario = r.aluno
             left join perfil.cursoOfertado oferta
             left join oferta.faculdade f
-            where r.dataUtilizacao = :data and r.statusReserva = :status and f.id is null
+            where r.dataUtilizacao = :data and r.statusReserva = :status
+                and coalesce(r.faculdadeIdSnapshot, f.id) is null
             """)
     long contarReservasSemFaculdade(@Param("data") LocalDate data, @Param("status") StatusReserva status);
 
     @Query(value = """
             select new com.maragogi.maragobus.dto.reserva.PassageiroConfirmadoResponse(
-                r.id, aluno.id, aluno.nome, r.dataUtilizacao, f.id, f.nome, ponto.id, ponto.nome)
+                r.id, aluno.id, aluno.nome, r.dataUtilizacao,
+                coalesce(r.faculdadeIdSnapshot, f.id),
+                coalesce(r.faculdadeNomeSnapshot, f.nome),
+                ponto.id,
+                coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome))
             from Reserva r join r.aluno aluno join r.pontoEmbarque ponto
             left join PerfilAluno perfil on perfil.usuario = aluno
             left join perfil.cursoOfertado oferta left join oferta.faculdade f
             where r.dataUtilizacao = :data and r.statusReserva = :status
-                and (:faculdadeId is null or f.id = :faculdadeId)
+                and (:faculdadeId is null or coalesce(r.faculdadeIdSnapshot, f.id) = :faculdadeId)
                 and (:pontoId is null or ponto.id = :pontoId)
             order by aluno.nome asc, r.id asc
             """, countQuery = """
@@ -45,7 +50,7 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
             left join PerfilAluno perfil on perfil.usuario = aluno
             left join perfil.cursoOfertado oferta left join oferta.faculdade f
             where r.dataUtilizacao = :data and r.statusReserva = :status
-                and (:faculdadeId is null or f.id = :faculdadeId)
+                and (:faculdadeId is null or coalesce(r.faculdadeIdSnapshot, f.id) = :faculdadeId)
                 and (:pontoId is null or ponto.id = :pontoId)
             """)
     Page<PassageiroConfirmadoResponse> consultarPassageirosConfirmados(
@@ -54,15 +59,25 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
 
     @Query("""
             select new com.maragogi.maragobus.repository.projection.ResumoReservasPorFaculdadePonto(
-                f.id, f.nome, ponto.id, ponto.nome, count(r.id))
+                coalesce(r.faculdadeIdSnapshot, f.id),
+                coalesce(r.faculdadeNomeSnapshot, f.nome),
+                ponto.id,
+                coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome),
+                count(r.id))
             from Reserva r
             left join PerfilAluno perfil on perfil.usuario = r.aluno
             left join perfil.cursoOfertado oferta
             left join oferta.faculdade f
             join r.pontoEmbarque ponto
             where r.dataUtilizacao = :data and r.statusReserva = :status
-            group by f.id, f.nome, ponto.id, ponto.nome
-            order by f.nome asc, f.id asc, ponto.nome asc, ponto.id asc
+            group by coalesce(r.faculdadeIdSnapshot, f.id),
+                     coalesce(r.faculdadeNomeSnapshot, f.nome),
+                     ponto.id,
+                     coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome)
+            order by coalesce(r.faculdadeNomeSnapshot, f.nome) asc,
+                     coalesce(r.faculdadeIdSnapshot, f.id) asc,
+                     coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome) asc,
+                     ponto.id asc
             """)
     List<ResumoReservasPorFaculdadePonto> resumirPorFaculdadeEPonto(
             @Param("data") LocalDate data, @Param("status") StatusReserva status);
