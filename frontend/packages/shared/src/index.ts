@@ -12,3 +12,20 @@ export type {
   BadgeVariant, BrandVariant, ButtonIcon, ButtonVariant, ControlSize,
   FeedbackVariant, InputType, SelectOption, SelectValue,
 } from './types/design-system'
+
+export type {
+  AvisoAdministrativoResponse,
+  AvisoAlunoResponse,
+  CriacaoAvisoAdministrativoRequest,
+  EscopoAviso,
+  PageMetadata,
+  PagedResponse,
+  ProblemDetailsError,
+} from './types/announcements'
+
+export {
+  AvisosApiError,
+  createAvisosClient,
+  type AvisosClient,
+  type AvisosHttpClientOptions,
+} from './api/avisos'

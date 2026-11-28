@@ -216,3 +216,146 @@ describe('Notificações do aluno', () => {
     expect(notifications.unreadCount).toBe(original.length)
   })
 })
+
+
+describe('Integração de avisos do aluno com a API', () => {
+  beforeEach(async () => {
+    await setMockSession('student')
+  })
+
+  afterEach(() => {
+    selectStudentDemo(null)
+  })
+
+  it('carrega avisos da API para aluno autenticado e marca leitura individual', async () => {
+    const listarParaAluno = vi.fn(async () => ({
+      content: [
+        {
+          id: 'aviso-api-1',
+          titulo: 'Alteração de embarque no campus',
+          conteudo: 'Embarque temporário no portão norte.',
+          escopo: 'POR_FACULDADE' as const,
+          faculdadeDestinoId: 'fac-1',
+          faculdadeDestinoNome: 'Faculdade Central',
+          dataHoraPublicacao: '2026-11-28T16:00:00-03:00',
+          lido: false,
+          dataHoraLeitura: null,
+        },
+        {
+          id: 'aviso-api-2',
+          titulo: 'Aviso geral já lido',
+          conteudo: 'Manutenção programada concluída.',
+          escopo: 'GERAL' as const,
+          faculdadeDestinoId: null,
+          faculdadeDestinoNome: null,
+          dataHoraPublicacao: '2026-11-27T10:00:00-03:00',
+          lido: true,
+          dataHoraLeitura: '2026-11-27T11:00:00-03:00',
+        },
+      ],
+      page: { number: 0, size: 50, totalElements: 2, totalPages: 1 },
+    }))
+    const marcarComoLido = vi.fn(async (id: string) => ({
+      id,
+      titulo: 'Aviso atualizado',
+      conteudo: 'Conteúdo atualizado',
+      escopo: 'GERAL' as const,
+      faculdadeDestinoId: null,
+      faculdadeDestinoNome: null,
+      dataHoraPublicacao: '2026-11-28T16:00:00-03:00',
+      lido: true,
+      dataHoraLeitura: '2026-11-28T17:00:00-03:00',
+    }))
+
+    const { portalAvisosServiceKey } = await import('../src/services/avisos')
+    const router = createPortalRouter(createMemoryHistory())
+    await router.push('/reservas')
+    await router.isReady()
+
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: {
+        plugins: [router],
+        provide: {
+          [portalAvisosServiceKey as symbol]: {
+            publicar: vi.fn(),
+            listarParaAdministracao: vi.fn(),
+            arquivar: vi.fn(),
+            listarParaAluno,
+            marcarComoLido,
+          },
+        },
+      },
+    })
+
+    const session = useSessionStore()
+    session.user = { id: 'aluno-real-1', name: 'Aluno Real', role: 'student' }
+    await flushPromises()
+
+    expect(listarParaAluno).toHaveBeenCalledWith({ page: 0, size: 50 })
+    expect(wrapper.get(bellSelector + ' .mb-badge').text()).toBe('1')
+
+    await wrapper.get(bellSelector).trigger('click')
+    const panel = wrapper.get(panelSelector)
+    expect(panel.text()).toContain('Alteração de embarque no campus')
+
+    await panel.get('li button[aria-label^="Marcar como lida"]').trigger('click')
+    await flushPromises()
+    expect(marcarComoLido).toHaveBeenCalledWith('aviso-api-1')
+    expect(wrapper.find(bellSelector + ' .mb-badge').exists()).toBe(false)
+  })
+
+  it('exibe alerta e permite tentar novamente quando a API de avisos falha', async () => {
+    const listarParaAluno = vi.fn()
+      .mockRejectedValueOnce(new Error('Falha de rede ao consultar avisos'))
+      .mockResolvedValueOnce({
+        content: [
+          {
+            id: 'aviso-recuperado',
+            titulo: 'Aviso recuperado após retry',
+            conteudo: 'Serviço normalizado.',
+            escopo: 'GERAL' as const,
+            faculdadeDestinoId: null,
+            faculdadeDestinoNome: null,
+            dataHoraPublicacao: '2026-11-28T17:30:00-03:00',
+            lido: false,
+            dataHoraLeitura: null,
+          },
+        ],
+        page: { number: 0, size: 50, totalElements: 1, totalPages: 1 },
+      })
+
+    const { portalAvisosServiceKey } = await import('../src/services/avisos')
+    const router = createPortalRouter(createMemoryHistory())
+    await router.push('/reservas')
+    await router.isReady()
+
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: {
+        plugins: [router],
+        provide: {
+          [portalAvisosServiceKey as symbol]: {
+            publicar: vi.fn(),
+            listarParaAdministracao: vi.fn(),
+            arquivar: vi.fn(),
+            listarParaAluno,
+            marcarComoLido: vi.fn(),
+          },
+        },
+      },
+    })
+
+    const session = useSessionStore()
+    session.user = { id: 'aluno-real-2', name: 'Aluno Erro', role: 'student' }
+    await flushPromises()
+
+    await wrapper.get(bellSelector).trigger('click')
+    const panel = wrapper.get(panelSelector)
+    expect(panel.get('[role="alert"]').text()).toContain('Falha de rede ao consultar avisos')
+
+    await panel.findAll('button').find(b => b.text().includes('Tentar novamente'))!.trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('Aviso recuperado após retry')
+  })
+})

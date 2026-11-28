@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+﻿import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw, RouterHistory } from 'vue-router'
 import type { Pinia } from 'pinia'
 import { createAccessGuard } from '@maragobus/shared/auth/route-access'
@@ -23,8 +23,10 @@ const routes: RouteRecordRaw[] = [
         ? () => import('../pages/HomePage.vue')
         : item.name === 'colleges'
           ? () => import('../pages/CollegesPage.vue')
-          : () => import('../pages/AdminPlaceholderPage.vue'),
-      props: item.name === 'home' || item.name === 'colleges'
+          : item.name === 'announcements'
+            ? () => import('../pages/AnnouncementsPage.vue')
+            : () => import('../pages/AdminPlaceholderPage.vue'),
+      props: item.name === 'home' || item.name === 'colleges' || item.name === 'announcements'
         ? false
         : { description: item.description, showLogout: item.name === 'profile' },
     })),
@@ -50,3 +52,4 @@ export function createAdminRouter(history: RouterHistory = createWebHistory(impo
 }
 
 export default createAdminRouter()
+
