@@ -1,4 +1,5 @@
-package com.maragogi.maragobus.integration;
+package com.maragogi.maragobus.service;
+import com.maragogi.maragobus.integration.PostgresTestConfiguration;
 
 import com.maragogi.maragobus.dto.datasemfuncionamento.CadastroDataSemFuncionamentoRequest;
 import com.maragogi.maragobus.dto.datasemfuncionamento.DataSemFuncionamentoResponse;
