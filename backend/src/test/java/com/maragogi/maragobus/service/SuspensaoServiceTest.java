@@ -1,16 +1,17 @@
-package com.maragogi.maragobus.domain.reserva;
+package com.maragogi.maragobus.service;
 
+import com.maragogi.maragobus.domain.reserva.RegrasTemporaisReserva;
 import com.maragogi.maragobus.domain.suspensao.RegrasTemporaisSuspensao;
+import com.maragogi.maragobus.dto.suspensao.DefinicaoDuracaoSuspensaoRequest;
 import com.maragogi.maragobus.entity.Advertencia;
 import com.maragogi.maragobus.entity.Reserva;
 import com.maragogi.maragobus.entity.SolicitacaoAdvertencia;
 import com.maragogi.maragobus.entity.Suspensao;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.enums.DuracaoSuspensao;
-import com.maragogi.maragobus.enums.StatusSuspensao;
-import com.maragogi.maragobus.enums.StatusSolicitacaoAdvertencia;
-import com.maragogi.maragobus.dto.suspensao.DefinicaoDuracaoSuspensaoRequest;
 import com.maragogi.maragobus.enums.StatusReserva;
+import com.maragogi.maragobus.enums.StatusSolicitacaoAdvertencia;
+import com.maragogi.maragobus.enums.StatusSuspensao;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.AdvertenciaRepository;
@@ -18,8 +19,6 @@ import com.maragogi.maragobus.repository.DataSemFuncionamentoRepository;
 import com.maragogi.maragobus.repository.ReservaRepository;
 import com.maragogi.maragobus.repository.SuspensaoRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
-import com.maragogi.maragobus.service.EventoReservaService;
-import com.maragogi.maragobus.service.SuspensaoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,10 +36,17 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class SuspensaoServiceTest {
