@@ -1,4 +1,5 @@
-package com.maragogi.maragobus.domain.reserva;
+package com.maragogi.maragobus.domain.suspensao;
+import com.maragogi.maragobus.domain.reserva.RegrasTemporaisReserva;
 
 import com.maragogi.maragobus.domain.suspensao.RegrasTemporaisSuspensao;
 import com.maragogi.maragobus.enums.DuracaoSuspensao;
