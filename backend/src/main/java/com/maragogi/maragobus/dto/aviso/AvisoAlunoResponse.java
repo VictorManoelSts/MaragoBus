@@ -13,6 +13,7 @@ public record AvisoAlunoResponse(
         UUID faculdadeDestinoId,
         String faculdadeDestinoNome,
         LocalDateTime dataHoraPublicacao,
+        LocalDateTime dataHoraExpiracao,
         boolean lido,
         LocalDateTime dataHoraLeitura
 ) {}

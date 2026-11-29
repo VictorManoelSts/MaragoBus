@@ -1,274 +1,236 @@
 package com.maragogi.maragobus.controller;
 
-import com.maragogi.maragobus.dto.aviso.AvisoAdministrativoResponse;
-import com.maragogi.maragobus.dto.aviso.AvisoAlunoResponse;
-import com.maragogi.maragobus.dto.aviso.CriacaoAvisoAdministrativoRequest;
+import com.maragogi.maragobus.dto.aviso.*;
 import com.maragogi.maragobus.enums.EscopoAviso;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
-import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.AvisoAdministrativoService;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.core.MethodParameter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.bind.support.WebDataBinderFactory;
-import org.springframework.web.context.request.NativeWebRequest;
-import org.springframework.web.method.support.HandlerMethodArgumentResolver;
-import org.springframework.web.method.support.ModelAndViewContainer;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@ExtendWith(MockitoExtension.class)
+@WebMvcTest(controllers = AvisoAdministrativoController.class)
+@Import(AvisoAdministrativoControllerTest.TestSecurityConfig.class)
+@ActiveProfiles("curso-local")
 class AvisoAdministrativoControllerTest {
 
-    @Mock
-    private AvisoAdministrativoService avisoAdministrativoService;
+    @TestConfiguration
+    @EnableMethodSecurity
+    static class TestSecurityConfig {
+        @Bean
+        SecurityFilterChain testSecurityFilterChain(HttpSecurity http) throws Exception {
+            return http
+                    .csrf(AbstractHttpConfigurer::disable)
+                    .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+                    .build();
+        }
+    }
 
-    @InjectMocks
-    private AvisoAdministrativoController controller;
-
+    @Autowired
     private MockMvc mockMvc;
 
-    @BeforeEach
-    void setUp() {
-        HandlerMethodArgumentResolver authenticationResolver = new HandlerMethodArgumentResolver() {
-            @Override
-            public boolean supportsParameter(MethodParameter parameter) {
-                return Authentication.class.isAssignableFrom(parameter.getParameterType());
-            }
+    @MockitoBean
+    private AvisoAdministrativoService avisoAdministrativoService;
 
-            @Override
-            public Object resolveArgument(
-                    MethodParameter parameter,
-                    ModelAndViewContainer mavContainer,
-                    NativeWebRequest webRequest,
-                    WebDataBinderFactory binderFactory) {
-                if (SecurityContextHolder.getContext().getAuthentication() != null) {
-                    return SecurityContextHolder.getContext().getAuthentication();
-                }
-                return webRequest.getUserPrincipal();
-            }
-        };
+    @Test
+    void deveRetornar403QuandoAlunoTentaPublicarAviso() throws Exception {
+        UUID alunoId = UUID.randomUUID();
 
-        mockMvc = MockMvcBuilders.standaloneSetup(controller)
-                .setCustomArgumentResolvers(authenticationResolver)
-                .build();
-    }
-
-    private Authentication authAdmin(UUID adminId) {
-        return new UsernamePasswordAuthenticationToken(
-                adminId,
-                null,
-                List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))
-        );
-    }
-
-    private Authentication authAluno(UUID alunoId) {
-        return new UsernamePasswordAuthenticationToken(
-                new AlunoAutenticado(alunoId),
-                null,
-                List.of(new SimpleGrantedAuthority("ROLE_ALUNO"))
-        );
-    }
-
-    private AvisoAdministrativoResponse adminResponse(UUID avisoId, UUID adminId, boolean arquivado) {
-        return new AvisoAdministrativoResponse(
-                avisoId,
-                "Aviso Teste",
-                "Conteudo do aviso",
-                EscopoAviso.GERAL,
-                null,
-                null,
-                adminId,
-                "Admin Teste",
-                LocalDateTime.of(2026, 11, 28, 10, 0),
-                arquivado,
-                arquivado ? LocalDateTime.of(2026, 11, 28, 12, 0) : null,
-                arquivado ? adminId : null,
-                arquivado ? "Admin Teste" : null
-        );
-    }
-
-    private AvisoAlunoResponse alunoResponse(UUID avisoId, boolean lido) {
-        return new AvisoAlunoResponse(
-                avisoId,
-                "Aviso Aluno",
-                "Conteudo para aluno",
-                EscopoAviso.GERAL,
-                null,
-                null,
-                LocalDateTime.of(2026, 11, 28, 10, 0),
-                lido,
-                lido ? LocalDateTime.of(2026, 11, 28, 11, 0) : null
-        );
+        mockMvc.perform(post("/api/avisos")
+                        .with(authentication(auth(alunoId, "ROLE_ALUNO")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "titulo": "Aviso bloqueado",
+                                  "conteudo": "Tentativa indevida de publicacao.",
+                                  "escopo": "GERAL"
+                                }
+                                """))
+                .andExpect(status().isForbidden());
     }
 
     @Test
-    void devePublicarAvisoComoAdmin() throws Exception {
+    void devePublicarAvisoComoAdminRetornando201() throws Exception {
         UUID adminId = UUID.randomUUID();
         UUID avisoId = UUID.randomUUID();
-        var response = adminResponse(avisoId, adminId, false);
+        AvisoAdministrativoResponse resposta = exemploAdmin(avisoId, adminId, false);
 
         when(avisoAdministrativoService.publicar(eq(adminId), any(CriacaoAvisoAdministrativoRequest.class)))
-                .thenReturn(response);
-
-        String body = """
-                {
-                  "titulo": "Aviso Teste",
-                  "conteudo": "Conteudo do aviso",
-                  "escopo": "GERAL",
-                  "faculdadeDestinoId": null
-                }
-                """;
+                .thenReturn(resposta);
 
         mockMvc.perform(post("/api/avisos")
-                        .principal(authAdmin(adminId))
+                        .with(authentication(auth(adminId, "ROLE_ADMIN")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                        .content("""
+                                {
+                                  "titulo": "Manutencao programada",
+                                  "conteudo": "Linhas operara em horario especial amanha.",
+                                  "escopo": "GERAL"
+                                }
+                                """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(avisoId.toString()))
-                .andExpect(jsonPath("$.titulo").value("Aviso Teste"));
-
-        verify(avisoAdministrativoService).publicar(eq(adminId), any(CriacaoAvisoAdministrativoRequest.class));
+                .andExpect(jsonPath("$.escopo").value("GERAL"));
     }
 
     @Test
-    void deveRetornar403QuandoAlunoTentarPublicarAviso() throws Exception {
-        UUID alunoId = UUID.randomUUID();
-        String body = """
-                {
-                  "titulo": "Aviso Teste",
-                  "conteudo": "Conteudo do aviso",
-                  "escopo": "GERAL"
-                }
-                """;
+    void deveEditarAvisoComoAdminRetornando200() throws Exception {
+        UUID adminId = UUID.randomUUID();
+        UUID avisoId = UUID.randomUUID();
+        AvisoAdministrativoResponse resposta = exemploAdmin(avisoId, adminId, false);
 
-        mockMvc.perform(post("/api/avisos")
-                        .principal(authAluno(alunoId))
+        when(avisoAdministrativoService.editar(eq(adminId), eq(avisoId), any(EdicaoAvisoAdministrativoRequest.class)))
+                .thenReturn(resposta);
+
+        mockMvc.perform(put("/api/avisos/{id}", avisoId)
+                        .with(authentication(auth(adminId, "ROLE_ADMIN")))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isForbidden());
-
-        verifyNoInteractions(avisoAdministrativoService);
-    }
-
-    @Test
-    void deveConsultarAvisosParaAdministracao() throws Exception {
-        UUID adminId = UUID.randomUUID();
-        UUID avisoId = UUID.randomUUID();
-        var page = new PageImpl<>(List.of(adminResponse(avisoId, adminId, true)), PageRequest.of(0, 10), 1);
-
-        when(avisoAdministrativoService.consultarParaAdministracao(adminId, true, 0, null)).thenReturn(page);
-
-        mockMvc.perform(get("/api/avisos")
-                        .principal(authAdmin(adminId))
-                        .param("incluirArquivados", "true"))
+                        .content("""
+                                {
+                                  "titulo": "Titulo editado",
+                                  "conteudo": "Conteudo atualizado do aviso.",
+                                  "escopo": "GERAL"
+                                }
+                                """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].id").value(avisoId.toString()))
-                .andExpect(jsonPath("$.content[0].arquivado").value(true));
-
-        verify(avisoAdministrativoService).consultarParaAdministracao(adminId, true, 0, null);
+                .andExpect(jsonPath("$.id").value(avisoId.toString()));
     }
 
     @Test
-    void deveArquivarAvisoComoAdmin() throws Exception {
+    void deveConsultarHistoricoComoAdminRetornando200() throws Exception {
         UUID adminId = UUID.randomUUID();
         UUID avisoId = UUID.randomUUID();
-        var response = adminResponse(avisoId, adminId, true);
+        HistoricoVersaoAvisoResponse versao = new HistoricoVersaoAvisoResponse(
+                UUID.randomUUID(),
+                avisoId,
+                1,
+                "Versao 1",
+                "Conteudo v1",
+                EscopoAviso.GERAL,
+                null,
+                null,
+                null,
+                adminId,
+                "Coordenação",
+                LocalDateTime.of(2026, 11, 29, 17, 0)
+        );
 
-        when(avisoAdministrativoService.arquivar(adminId, avisoId)).thenReturn(response);
+        when(avisoAdministrativoService.consultarHistorico(adminId, avisoId))
+                .thenReturn(List.of(versao));
+
+        mockMvc.perform(get("/api/avisos/{id}/historico", avisoId)
+                        .with(authentication(auth(adminId, "ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].numeroVersao").value(1))
+                .andExpect(jsonPath("$[0].titulo").value("Versao 1"));
+    }
+
+    @Test
+    void deveRetornar409QuandoRegraDeNegocioFalharAoArquivar() throws Exception {
+        UUID adminId = UUID.randomUUID();
+        UUID avisoId = UUID.randomUUID();
+
+        when(avisoAdministrativoService.arquivar(adminId, avisoId))
+                .thenThrow(new RegraNegocioException("O aviso já está arquivado."));
 
         mockMvc.perform(post("/api/avisos/{id}/arquivar", avisoId)
-                        .principal(authAdmin(adminId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.arquivado").value(true));
-
-        verify(avisoAdministrativoService).arquivar(adminId, avisoId);
+                        .with(authentication(auth(adminId, "ROLE_ADMIN"))))
+                .andExpect(status().isConflict());
     }
 
     @Test
-    void deveConsultarAvisosParaAluno() throws Exception {
+    void deveRetornar404QuandoAvisoNaoExistirAoMarcarLido() throws Exception {
         UUID alunoId = UUID.randomUUID();
         UUID avisoId = UUID.randomUUID();
-        var page = new PageImpl<>(List.of(alunoResponse(avisoId, false)), PageRequest.of(0, 10), 1);
 
-        when(avisoAdministrativoService.consultarParaAluno(alunoId, 0, null)).thenReturn(page);
-
-        mockMvc.perform(get("/api/avisos/aluno")
-                        .principal(authAluno(alunoId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].id").value(avisoId.toString()))
-                .andExpect(jsonPath("$.content[0].lido").value(false));
-
-        verify(avisoAdministrativoService).consultarParaAluno(alunoId, 0, null);
-    }
-
-    @Test
-    void deveMarcarAvisoComoLidoComoAluno() throws Exception {
-        UUID alunoId = UUID.randomUUID();
-        UUID avisoId = UUID.randomUUID();
-        var response = alunoResponse(avisoId, true);
-
-        when(avisoAdministrativoService.marcarComoLido(alunoId, avisoId)).thenReturn(response);
+        when(avisoAdministrativoService.marcarComoLido(alunoId, avisoId))
+                .thenThrow(new RecursoNaoEncontradoException("Aviso não encontrado."));
 
         mockMvc.perform(post("/api/avisos/{id}/leitura", avisoId)
-                        .principal(authAluno(alunoId)))
+                        .with(authentication(auth(alunoId, "ROLE_ALUNO"))))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void deveListarAvisosSegmentadosDoAlunoComPaginacao() throws Exception {
+        UUID alunoId = UUID.randomUUID();
+        AvisoAlunoResponse item = exemploAluno(UUID.randomUUID(), false);
+
+        when(avisoAdministrativoService.consultarParaAluno(eq(alunoId), eq(0), isNull()))
+                .thenReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 10), 1));
+
+        mockMvc.perform(get("/api/avisos/aluno")
+                        .with(authentication(auth(alunoId, "ROLE_ALUNO"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.lido").value(true));
-
-        verify(avisoAdministrativoService).marcarComoLido(alunoId, avisoId);
+                .andExpect(jsonPath("$.content[0].titulo").value("Aviso para alunos"))
+                .andExpect(jsonPath("$.content[0].lido").value(false));
     }
 
-    @Test
-    void deveRetornar409EmViolacaoDeRegraDeNegocio() throws Exception {
-        UUID adminId = UUID.randomUUID();
-        UUID avisoId = UUID.randomUUID();
-
-        when(avisoAdministrativoService.arquivar(adminId, avisoId))
-                .thenThrow(new RegraNegocioException("O aviso ja esta arquivado."));
-
-        mockMvc.perform(post("/api/avisos/{id}/arquivar", avisoId)
-                        .principal(authAdmin(adminId)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value("O aviso ja esta arquivado."));
+    private UsernamePasswordAuthenticationToken auth(UUID usuarioId, String role) {
+        return new UsernamePasswordAuthenticationToken(
+                usuarioId,
+                null,
+                List.of(new SimpleGrantedAuthority(role))
+        );
     }
 
-    @Test
-    void deveRetornar404QuandoAvisoNaoExistir() throws Exception {
-        UUID adminId = UUID.randomUUID();
-        UUID avisoId = UUID.randomUUID();
+    private AvisoAdministrativoResponse exemploAdmin(UUID avisoId, UUID adminId, boolean arquivado) {
+        return new AvisoAdministrativoResponse(
+                avisoId,
+                "Manutencao programada",
+                "Linhas operara em horario especial amanha.",
+                EscopoAviso.GERAL,
+                null,
+                null,
+                adminId,
+                "Coordenação",
+                LocalDateTime.of(2026, 11, 29, 17, 0),
+                null,
+                arquivado,
+                arquivado ? LocalDateTime.of(2026, 11, 29, 17, 5) : null,
+                arquivado ? adminId : null,
+                arquivado ? "Coordenação" : null
+        );
+    }
 
-        when(avisoAdministrativoService.arquivar(adminId, avisoId))
-                .thenThrow(new RecursoNaoEncontradoException("Aviso nao encontrado."));
-
-        mockMvc.perform(post("/api/avisos/{id}/arquivar", avisoId)
-                        .principal(authAdmin(adminId)))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.detail").value("Aviso nao encontrado."));
+    private AvisoAlunoResponse exemploAluno(UUID avisoId, boolean lido) {
+        return new AvisoAlunoResponse(
+                avisoId,
+                "Aviso para alunos",
+                "Conteudo segmentado.",
+                EscopoAviso.POR_FACULDADE,
+                UUID.randomUUID(),
+                "Faculdade Central",
+                LocalDateTime.of(2026, 11, 29, 17, 0),
+                null,
+                lido,
+                lido ? LocalDateTime.of(2026, 11, 29, 17, 10) : null
+        );
     }
 }

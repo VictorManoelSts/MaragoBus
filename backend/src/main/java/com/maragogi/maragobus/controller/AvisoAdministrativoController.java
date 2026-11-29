@@ -1,8 +1,6 @@
 package com.maragogi.maragobus.controller;
 
-import com.maragogi.maragobus.dto.aviso.AvisoAdministrativoResponse;
-import com.maragogi.maragobus.dto.aviso.AvisoAlunoResponse;
-import com.maragogi.maragobus.dto.aviso.CriacaoAvisoAdministrativoRequest;
+import com.maragogi.maragobus.dto.aviso.*;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.security.AlunoAutenticado;
@@ -15,17 +13,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.Authentication;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -48,6 +39,26 @@ public class AvisoAdministrativoController {
         return avisoAdministrativoService.publicar(
                 usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
                 dados);
+    }
+
+    @PutMapping("/{id}")
+    public AvisoAdministrativoResponse editar(
+            Authentication autenticacao,
+            @PathVariable UUID id,
+            @RequestBody @Valid EdicaoAvisoAdministrativoRequest dados) {
+        return avisoAdministrativoService.editar(
+                usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
+                id,
+                dados);
+    }
+
+    @GetMapping("/{id}/historico")
+    public List<HistoricoVersaoAvisoResponse> consultarHistorico(
+            Authentication autenticacao,
+            @PathVariable UUID id) {
+        return avisoAdministrativoService.consultarHistorico(
+                usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
+                id);
     }
 
     @GetMapping
