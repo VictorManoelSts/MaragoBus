@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.controller;
 
+import com.maragogi.maragobus.config.CorsConfig;
 import com.maragogi.maragobus.dto.solicitacaoadvertencia.AprovacaoSolicitacaoAdvertenciaRequest;
 import com.maragogi.maragobus.dto.solicitacaoadvertencia.AprovacaoSolicitacaoAdvertenciaResponse;
 import com.maragogi.maragobus.dto.solicitacaoadvertencia.CriacaoSolicitacaoAdvertenciaRequest;
@@ -14,21 +15,21 @@ import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.security.MotoristaAutenticado;
 import com.maragogi.maragobus.service.AnaliseSolicitacaoAdvertenciaService;
 import com.maragogi.maragobus.service.SolicitacaoAdvertenciaService;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -39,34 +40,26 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@ExtendWith(MockitoExtension.class)
+@WebMvcTest(SolicitacaoAdvertenciaController.class)
+@Import(CorsConfig.class)
+@ActiveProfiles("curso-local")
 class SolicitacaoAdvertenciaControllerTest {
 
-    @Mock
+    @MockitoBean
     private SolicitacaoAdvertenciaService solicitacaoService;
 
-    @Mock
+    @MockitoBean
     private AnaliseSolicitacaoAdvertenciaService analiseService;
 
-    @InjectMocks
-    private SolicitacaoAdvertenciaController controller;
-
+    @Autowired
     private MockMvc mockMvc;
-
-    @BeforeEach
-    void setUp() {
-        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
-        validator.afterPropertiesSet();
-
-        mockMvc = MockMvcBuilders.standaloneSetup(controller)
-                .setValidator(validator)
-                .build();
-    }
 
     private Authentication authMotorista(UUID motoristaId) {
         return new UsernamePasswordAuthenticationToken(
@@ -119,7 +112,8 @@ class SolicitacaoAdvertenciaControllerTest {
                 """.formatted(alunoId);
 
         mockMvc.perform(post("/api/solicitacoes-advertencia")
-                        .principal(authMotorista(motoristaId))
+                        .with(csrf())
+                        .with(authentication(authMotorista(motoristaId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
@@ -143,7 +137,8 @@ class SolicitacaoAdvertenciaControllerTest {
                 """.formatted(alunoId);
 
         mockMvc.perform(post("/api/solicitacoes-advertencia")
-                        .principal(authMotorista(motoristaId))
+                        .with(csrf())
+                        .with(authentication(authMotorista(motoristaId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
@@ -163,7 +158,8 @@ class SolicitacaoAdvertenciaControllerTest {
                 """.formatted(alunoId);
 
         mockMvc.perform(post("/api/solicitacoes-advertencia")
-                        .principal(authAluno(alunoId))
+                        .with(csrf())
+                        .with(authentication(authAluno(alunoId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isForbidden());
@@ -194,7 +190,7 @@ class SolicitacaoAdvertenciaControllerTest {
         when(analiseService.consultarPendentes(adminId, 0, 10)).thenReturn(page);
 
         mockMvc.perform(get("/api/solicitacoes-advertencia/pendentes")
-                        .principal(authAdmin(adminId)))
+                        .with(authentication(authAdmin(adminId))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].id").value(solicitacaoId.toString()));
 
@@ -219,17 +215,18 @@ class SolicitacaoAdvertenciaControllerTest {
                 suspensaoId
         );
 
-        when(analiseService.aprovar(eq(adminId), eq(solicitacaoId), any(AprovacaoSolicitacaoAdvertenciaRequest.class)))
-                .thenReturn(response);
+        when(analiseService.aprovar(adminId, solicitacaoId,
+                new AprovacaoSolicitacaoAdvertenciaRequest(response.observacaoAnalise()))).thenReturn(response);
 
         String body = """
                 {
-                  "observacao": "Terceira infração confirmada"
+                  "observacaoAnalise": "Terceira infração confirmada"
                 }
                 """;
 
         mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/aprovar", solicitacaoId)
-                        .principal(authAdmin(adminId))
+                        .with(csrf())
+                        .with(authentication(authAdmin(adminId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -251,17 +248,18 @@ class SolicitacaoAdvertenciaControllerTest {
                 "Registro sem evidência suficiente"
         );
 
-        when(analiseService.recusar(eq(adminId), eq(solicitacaoId), any(RecusaSolicitacaoAdvertenciaRequest.class)))
-                .thenReturn(response);
+        when(analiseService.recusar(adminId, solicitacaoId,
+                new RecusaSolicitacaoAdvertenciaRequest(response.observacaoAnalise()))).thenReturn(response);
 
         String body = """
                 {
-                  "observacao": "Registro sem evidência suficiente"
+                  "observacaoAnalise": "Registro sem evidência suficiente"
                 }
                 """;
 
         mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/recusar", solicitacaoId)
-                        .principal(authAdmin(adminId))
+                        .with(csrf())
+                        .with(authentication(authAdmin(adminId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -279,12 +277,13 @@ class SolicitacaoAdvertenciaControllerTest {
 
         String body = """
                 {
-                  "observacao": "Justificativa válida"
+                  "observacaoAnalise": "Justificativa válida"
                 }
                 """;
 
         mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/recusar", solicitacaoId)
-                        .principal(authAdmin(adminId))
+                        .with(csrf())
+                        .with(authentication(authAdmin(adminId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isConflict())
@@ -300,8 +299,57 @@ class SolicitacaoAdvertenciaControllerTest {
                 .thenThrow(new RecursoNaoEncontradoException("Solicitação de advertência não encontrada."));
 
         mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/aprovar", solicitacaoId)
-                        .principal(authAdmin(adminId)))
+                        .with(csrf())
+                        .with(authentication(authAdmin(adminId))))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("Solicitação de advertência não encontrada."));
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"observacaoAnalise\":\"   \"}"})
+    void rejeitaRecusaSemJustificativa(String corpo) throws Exception {
+        mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/recusar", UUID.randomUUID())
+                        .with(authentication(authAdmin(UUID.randomUUID())))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(corpo))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(analiseService);
+    }
+
+    @Test
+    void rejeitaAprovacaoComObservacaoEmBranco() throws Exception {
+        mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/aprovar", UUID.randomUUID())
+                        .with(authentication(authAdmin(UUID.randomUUID())))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"observacaoAnalise\":\"   \"}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(analiseService);
+    }
+
+    @Test
+    void rejeitaPaginacaoInvalida() throws Exception {
+        mockMvc.perform(get("/api/solicitacoes-advertencia/pendentes")
+                        .with(authentication(authAdmin(UUID.randomUUID())))
+                        .param("page", "-1"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(analiseService);
+    }
+
+    @Test
+    void rejeitaRequisicaoSemAutenticacao() throws Exception {
+        mockMvc.perform(get("/api/solicitacoes-advertencia/pendentes").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(solicitacaoService, analiseService);
+    }
+
+    @Test
+    void rejeitaPostSemCsrf() throws Exception {
+        mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/recusar", UUID.randomUUID())
+                        .with(authentication(authAdmin(UUID.randomUUID()))))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(solicitacaoService, analiseService);
+    }
+
 }

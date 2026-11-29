@@ -20,7 +20,6 @@ import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.Authentication;
-import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,7 +34,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.UUID;
 
 @RestController
-@Validated
 @Profile("curso-local")
 @RequestMapping("/api/solicitacoes-advertencia")
 public class SolicitacaoAdvertenciaController {
@@ -70,7 +68,7 @@ public class SolicitacaoAdvertenciaController {
     public AprovacaoSolicitacaoAdvertenciaResponse aprovar(
             Authentication autenticacao,
             @PathVariable UUID id,
-            @RequestBody(required = false) AprovacaoSolicitacaoAdvertenciaRequest dados) {
+            @Valid @RequestBody(required = false) AprovacaoSolicitacaoAdvertenciaRequest dados) {
         var requisicao = dados != null ? dados : new AprovacaoSolicitacaoAdvertenciaRequest(null);
         return analiseSolicitacaoAdvertenciaService.aprovar(adminId(autenticacao), id, requisicao);
     }
@@ -79,7 +77,7 @@ public class SolicitacaoAdvertenciaController {
     public RecusaSolicitacaoAdvertenciaResponse recusar(
             Authentication autenticacao,
             @PathVariable UUID id,
-            @RequestBody RecusaSolicitacaoAdvertenciaRequest dados) {
+            @Valid @RequestBody RecusaSolicitacaoAdvertenciaRequest dados) {
         return analiseSolicitacaoAdvertenciaService.recusar(adminId(autenticacao), id, dados);
     }
 
