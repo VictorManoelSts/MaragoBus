@@ -4,6 +4,12 @@ import type { Pinia } from 'pinia'
 import { createAccessGuard } from '@maragobus/shared/auth/route-access'
 import { adminNavigationItems } from './admin-navigation'
 
+const adminPages: Partial<Record<string, RouteRecordRaw['component']>> = {
+  home: () => import('../pages/HomePage.vue'),
+  colleges: () => import('../pages/CollegesPage.vue'),
+  courses: () => import('../pages/CoursesPage.vue'),
+}
+
 declare module 'vue-router' {
   interface RouteMeta {
     adminTitle?: string
@@ -15,21 +21,16 @@ const routes: RouteRecordRaw[] = [
     path: '/',
     meta: { requiresAuth: true, allowedRoles: ['admin'] },
     component: () => import('../layouts/AdminShell.vue'),
-    children: adminNavigationItems.map(item => ({
-      path: item.path.slice(1),
-      name: item.name,
-      meta: { adminTitle: item.title ?? item.label },
-      component: item.name === 'home'
-        ? () => import('../pages/HomePage.vue')
-        : item.name === 'colleges'
-          ? () => import('../pages/CollegesPage.vue')
-          : item.name === 'announcements'
-            ? () => import('../pages/AnnouncementsPage.vue')
-            : () => import('../pages/AdminPlaceholderPage.vue'),
-      props: item.name === 'home' || item.name === 'colleges' || item.name === 'announcements'
-        ? false
-        : { description: item.description, showLogout: item.name === 'profile' },
-    })),
+    children: adminNavigationItems.map(item => {
+      const page = adminPages[item.name] ?? (item.name === 'announcements' ? () => import('../pages/AnnouncementsPage.vue') : undefined)
+      return {
+        path: item.path.slice(1),
+        name: item.name,
+        meta: { adminTitle: item.title ?? item.label },
+        component: page ?? (() => import('../pages/AdminPlaceholderPage.vue')),
+        props: page ? false : { description: item.description, showLogout: item.name === 'profile' },
+      }
+    }),
   },
 ]
 if (import.meta.env.DEV) {
@@ -52,4 +53,5 @@ export function createAdminRouter(history: RouterHistory = createWebHistory(impo
 }
 
 export default createAdminRouter()
+
 

@@ -9,6 +9,7 @@ import com.maragogi.maragobus.dto.solicitacaoadvertencia.AprovacaoSolicitacaoAdv
 import com.maragogi.maragobus.dto.suspensao.DefinicaoDuracaoSuspensaoRequest;
 import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.*;
+import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
 import com.maragogi.maragobus.service.AnaliseSolicitacaoAdvertenciaService;
@@ -29,6 +30,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -228,6 +230,7 @@ class DataSemFuncionamentoIntegrationTest {
             assertEquals(1, historico.size());
             var evento = historico.getFirst();
             assertEquals(TipoEventoReserva.CANCELAMENTO_SEM_FUNCIONAMENTO, evento.getTipoEvento());
+            assertEquals("SISTEMA", evento.getOrigem());
             assertEquals(StatusReserva.CONFIRMADA, evento.getStatusAnterior());
             assertEquals(reservaQuarta.getStatusReserva(), evento.getStatusNovo());
             assertEquals(reservaQuarta.getDataHoraCancelamento(), evento.getDataHoraEvento());
@@ -411,6 +414,10 @@ class DataSemFuncionamentoIntegrationTest {
         dataSemFuncionamentoService.cadastrar(
                 adminId, new CadastroDataSemFuncionamentoRequest(quintaBloqueada, "Ponto facultativo"));
 
+        relogio.definir("2026-10-14T16:59:59");
+        assertThrows(RegraNegocioException.class,
+                () -> reservaService.cadastrar(alunoId, new CriacaoReservaRequest(sexta)));
+        relogio.definir("2026-10-14T17:00:00");
         var reservaSexta = reservaService.cadastrar(alunoId, new CriacaoReservaRequest(sexta));
         assertEquals(sexta, reservaSexta.dataUtilizacao());
         assertEquals(StatusReserva.CONFIRMADA, reservaSexta.statusReserva());
@@ -459,6 +466,7 @@ class DataSemFuncionamentoIntegrationTest {
             assertEquals(1, historico.size());
             var evento = historico.getFirst();
             assertEquals(TipoEventoReserva.CANCELAMENTO_POR_SUSPENSAO, evento.getTipoEvento());
+            assertEquals("SISTEMA", evento.getOrigem());
             assertEquals(StatusReserva.CONFIRMADA, evento.getStatusAnterior());
             assertEquals(reservaSegunda.getStatusReserva(), evento.getStatusNovo());
             assertEquals(reservaSegunda.getDataHoraCancelamento(), evento.getDataHoraEvento());
@@ -499,6 +507,44 @@ class DataSemFuncionamentoIntegrationTest {
     }
 
     @Test
+    void deveReativarSemRestaurarReservaEPermitirNovaApenasNaJanela() {
+        LocalDate quarta = LocalDate.of(2026, 10, 14);
+        UUID reservaOriginal = criarReservaConfirmada(quarta);
+        var bloqueio = new CadastroDataSemFuncionamentoRequest(quarta, "Recesso");
+
+        var cadastro = dataSemFuncionamentoService.cadastrar(adminId, bloqueio);
+        assertEquals(quarta, dataSemFuncionamentoService.consultarPorId(adminId, cadastro.id()).data());
+        dataSemFuncionamentoService.remover(adminId, cadastro.id());
+        assertThrows(RecursoNaoEncontradoException.class,
+                () -> dataSemFuncionamentoService.consultarPorId(adminId, cadastro.id()));
+
+        var novoBloqueio = dataSemFuncionamentoService.cadastrar(adminId, bloqueio);
+        assertEquals(0, novoBloqueio.reservasCanceladas());
+        dataSemFuncionamentoService.remover(adminId, novoBloqueio.id());
+
+        relogio.definir("2026-10-13T16:59:59");
+        assertThrows(RegraNegocioException.class,
+                () -> reservaService.cadastrar(alunoId, new CriacaoReservaRequest(quarta)));
+        relogio.definir("2026-10-13T17:00:00");
+        var novaReserva = reservaService.cadastrar(alunoId, new CriacaoReservaRequest(quarta));
+        assertNotEquals(reservaOriginal, novaReserva.id());
+        assertEquals(StatusReserva.CONFIRMADA, novaReserva.statusReserva());
+        assertEquals(StatusReserva.CANCELADA_SEM_FUNCIONAMENTO,
+                reservas.findById(reservaOriginal).orElseThrow().getStatusReserva());
+        assertEquals(1, eventos.findByReservaIdOrderByDataHoraEventoAscIdAsc(reservaOriginal).size());
+    }
+
+    @Test
+    void deveRejeitarUsuariosSemAdministradorAtivo() {
+        assertThrows(AccessDeniedException.class,
+                () -> dataSemFuncionamentoService.consultarTodas(alunoId, 0, 10));
+
+        transacao.executeWithoutResult(status -> usuarios.findById(adminId).orElseThrow().setAtivo(false));
+        assertThrows(AccessDeniedException.class,
+                () -> dataSemFuncionamentoService.consultarPorId(adminId, UUID.randomUUID()));
+    }
+
+    @Test
     void deveConsultarPaginadoRejeitarDuplicidadeERemoverSomenteDataFutura() {
         LocalDate quarta = LocalDate.of(2026, 10, 14);
         LocalDate sexta = LocalDate.of(2026, 10, 16);
@@ -523,6 +569,8 @@ class DataSemFuncionamentoIntegrationTest {
         // Avançando para quinta 15/10, quarta 14/10 vira passada e não pode mais ser removida
         relogio.definir("2026-10-15T10:00:00");
         assertThrows(RegraNegocioException.class, () -> dataSemFuncionamentoService.remover(adminId, rQuarta.id()));
+        assertThrows(RegraNegocioException.class, () -> dataSemFuncionamentoService.cadastrar(
+                adminId, new CadastroDataSemFuncionamentoRequest(quarta, "Data passada")));
         assertEquals(1, datasSemFuncionamento.count());
     }
 }

@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.controller;
 
+import com.maragogi.maragobus.config.CorsConfig;
 import com.maragogi.maragobus.dto.suspensao.DefinicaoDuracaoSuspensaoRequest;
 import com.maragogi.maragobus.dto.suspensao.SuspensaoResponse;
 import com.maragogi.maragobus.enums.DuracaoSuspensao;
@@ -8,20 +9,21 @@ import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.SuspensaoService;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -33,26 +35,23 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@ExtendWith(MockitoExtension.class)
+@WebMvcTest(SuspensaoController.class)
+@Import(CorsConfig.class)
+@ActiveProfiles("curso-local")
 class SuspensaoControllerTest {
 
-    @Mock
+    @MockitoBean
     private SuspensaoService suspensaoService;
 
-    @InjectMocks
-    private SuspensaoController controller;
-
+    @Autowired
     private MockMvc mockMvc;
-
-    @BeforeEach
-    void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
-    }
 
     private Authentication authAdmin(UUID adminId) {
         return new UsernamePasswordAuthenticationToken(
@@ -124,7 +123,8 @@ class SuspensaoControllerTest {
                 """;
 
         mockMvc.perform(post("/api/suspensoes/{id}/duracao", suspensaoId)
-                        .principal(authAdmin(adminId))
+                        .with(csrf())
+                        .with(authentication(authAdmin(adminId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -147,7 +147,8 @@ class SuspensaoControllerTest {
                 """;
 
         mockMvc.perform(post("/api/suspensoes/{id}/duracao", suspensaoId)
-                        .principal(authAluno(alunoId))
+                        .with(csrf())
+                        .with(authentication(authAluno(alunoId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isForbidden());
@@ -175,7 +176,7 @@ class SuspensaoControllerTest {
         when(suspensaoService.consultarTodas(adminId, true, 0, 10)).thenReturn(page);
 
         mockMvc.perform(get("/api/suspensoes")
-                        .principal(authAdmin(adminId))
+                        .with(authentication(authAdmin(adminId)))
                         .param("apenasVigentes", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].id").value(suspensaoId.toString()));
@@ -203,7 +204,7 @@ class SuspensaoControllerTest {
         when(suspensaoService.consultarPorAluno(adminId, alunoId, 0, 10)).thenReturn(page);
 
         mockMvc.perform(get("/api/suspensoes/alunos/{alunoId}", alunoId)
-                        .principal(authAdmin(adminId)))
+                        .with(authentication(authAdmin(adminId))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].alunoId").value(alunoId.toString()));
 
@@ -226,7 +227,8 @@ class SuspensaoControllerTest {
                 """;
 
         mockMvc.perform(post("/api/suspensoes/{id}/duracao", suspensaoId)
-                        .principal(authAdmin(adminId))
+                        .with(csrf())
+                        .with(authentication(authAdmin(adminId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isConflict())
@@ -249,10 +251,38 @@ class SuspensaoControllerTest {
                 """;
 
         mockMvc.perform(post("/api/suspensoes/{id}/duracao", suspensaoId)
-                        .principal(authAdmin(adminId))
+                        .with(csrf())
+                        .with(authentication(authAdmin(adminId)))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("Suspensão não encontrada."));
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/suspensoes", "/api/suspensoes/alunos/"})
+    void rejeitaPaginacaoInvalida(String rota) throws Exception {
+        String uri = rota.endsWith("/") ? rota + UUID.randomUUID() : rota;
+        mockMvc.perform(get(uri)
+                        .with(authentication(authAdmin(UUID.randomUUID())))
+                        .param("size", "51"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(suspensaoService);
+    }
+
+    @Test
+    void rejeitaRequisicaoSemAutenticacao() throws Exception {
+        mockMvc.perform(get("/api/suspensoes").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(suspensaoService);
+    }
+
+    @Test
+    void rejeitaPostSemCsrf() throws Exception {
+        mockMvc.perform(post("/api/suspensoes/{id}/duracao", UUID.randomUUID())
+                        .with(authentication(authAdmin(UUID.randomUUID()))))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(suspensaoService);
+    }
+
 }

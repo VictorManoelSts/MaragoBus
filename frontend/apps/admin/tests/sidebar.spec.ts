@@ -73,6 +73,11 @@ describe('Sidebar administrativa desktop', () => {
       expect(wrapper.get('main').text()).toContain('Incluir arquivados')
       return
     }
+    if (path === '/cursos') {
+      expect(wrapper.get('main').text()).toContain('Novo curso')
+      expect(wrapper.get('main').text()).toContain('Dados demonstrativos')
+      return
+    }
     expect(wrapper.findAllComponents(BaseCard)).toHaveLength(1)
     expect(wrapper.findComponent(BaseCard).text()).toBe(path === '/'
       ? 'As funcionalidades administrativas serão implementadas posteriormente.'
@@ -125,3 +130,4 @@ describe('Sidebar administrativa desktop', () => {
     expect(wrapper.findComponent(AdminSidebar).get('a[aria-current="page"]').text()).toBe('Painel')
   })
 })
+
