@@ -22,6 +22,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -132,7 +133,7 @@ public class DataSemFuncionamentoService {
                 for (Reserva reserva : reservasNaNovaData) {
                     reserva.setStatusReserva(StatusReserva.CANCELADA_POR_SUSPENSAO);
                     reserva.setDataHoraCancelamento(agora);
-                    eventos.registrarCancelamentoPorSuspensao(reserva, admin,
+                    eventos.registrarCancelamentoPorExtensaoDeSuspensao(reserva, admin,
                             "Reserva cancelada automaticamente por extensão da suspensão após bloqueio da data "
                                     + data + ".", agora);
                 }
@@ -153,15 +154,21 @@ public class DataSemFuncionamentoService {
                 .map(d -> mapear(d, 0, 0));
     }
 
+    @Transactional(readOnly = true)
+    public DataSemFuncionamentoResponse consultarPorId(
+            @NotNull UUID administradorId,
+            @NotNull UUID id) {
+        validarAdministrador(administradorId);
+        return mapear(buscarPorId(id), 0, 0);
+    }
+
     @Transactional
     public void remover(
             @NotNull(message = "O administrador é obrigatório.") UUID administradorId,
             @NotNull(message = "O identificador da data sem funcionamento é obrigatório.") UUID id) {
         validarAdministrador(administradorId);
-        DataSemFuncionamento registro = datasSemFuncionamento.findById(id)
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Data sem funcionamento não encontrada."));
-
         datasSemFuncionamento.bloquearCalendarioParaAlteracao();
+        DataSemFuncionamento registro = buscarPorId(id);
         LocalDate hoje = LocalDate.now(clock);
         if (registro.getData().isBefore(hoje)) {
             throw new RegraNegocioException("Não é permitido remover uma data sem funcionamento passada.");
@@ -169,14 +176,19 @@ public class DataSemFuncionamentoService {
         datasSemFuncionamento.delete(registro);
     }
 
+    private DataSemFuncionamento buscarPorId(UUID id) {
+        return datasSemFuncionamento.findById(id)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Data sem funcionamento não encontrada."));
+    }
+
     private Usuario validarAdministrador(UUID administradorId) {
         Usuario admin = usuarios.findById(administradorId)
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Administrador não encontrado."));
+                .orElseThrow(() -> new AccessDeniedException("Administrador não encontrado."));
         if (admin.getTipoUsuario() != TipoUsuario.ADMIN) {
-            throw new RegraNegocioException("Apenas administradores podem gerenciar datas sem funcionamento.");
+            throw new AccessDeniedException("Apenas administradores podem gerenciar datas sem funcionamento.");
         }
         if (!admin.isAtivo()) {
-            throw new RegraNegocioException("Administrador inativo não pode gerenciar datas sem funcionamento.");
+            throw new AccessDeniedException("Administrador inativo não pode gerenciar datas sem funcionamento.");
         }
         return admin;
     }

@@ -21,9 +21,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
+
+import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
 @RestController
 @Profile("curso-local")
@@ -62,24 +63,6 @@ public class SuspensaoController {
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
         Page<SuspensaoResponse> resultado = suspensaoService.consultarPorAluno(adminId(autenticacao), alunoId, page, size);
         return new PagedModel<>(resultado);
-    }
-
-    private UUID adminId(Authentication autenticacao) {
-        if (autenticacao != null && autenticacao.isAuthenticated()
-                && autenticacao.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
-            Object principal = autenticacao.getPrincipal();
-            if (principal instanceof UUID uuid) {
-                return uuid;
-            }
-            if (principal instanceof String texto) {
-                try {
-                    return UUID.fromString(texto);
-                } catch (IllegalArgumentException ignored) {
-                    // Cai no 403 abaixo caso o principal não seja um UUID válido.
-                }
-            }
-        }
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identidade de administrador exigida.");
     }
 
     @ExceptionHandler(RecursoNaoEncontradoException.class)

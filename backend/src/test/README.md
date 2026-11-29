@@ -45,3 +45,37 @@ Casos cobertos:
 - Dirty checking: oferta, semestre e ponto são atualizados pelo serviço existente,
   sem `save()` adicional. Uma nova transação relê os campos persistidos e confirma
   os mesmos IDs de perfil e usuário e a ausência de registros adicionais.
+
+## Newman para datas sem funcionamento
+
+Use o perfil `curso-local` e um PostgreSQL descartável sem volume persistente.
+Na pasta `backend`, execute em um terminal:
+
+```powershell
+docker run --rm -d --name maragobus-newman-calendario -p 127.0.0.1:15439:5432 -e POSTGRES_DB=maragobus_newman -e POSTGRES_USER=newman -e POSTGRES_PASSWORD=newman_ficticio postgres:15-alpine
+docker exec maragobus-newman-calendario pg_isready -h 127.0.0.1 -U newman -d maragobus_newman
+$env:SPRING_DATASOURCE_URL='jdbc:postgresql://127.0.0.1:15439/maragobus_newman'
+$env:SPRING_DATASOURCE_USERNAME='newman'
+$env:SPRING_DATASOURCE_PASSWORD='newman_ficticio'
+$env:SPRING_JPA_HIBERNATE_DDL_AUTO='create-drop'
+$env:SPRING_SECURITY_USER_NAME='newman'
+$env:SPRING_SECURITY_USER_PASSWORD='$2a$10$X/AS2gP5tZVqSHQqsvkkaO/nQC40hw9X73fmmqcS8DY2pONCSt0u2'
+$env:SERVER_PORT='18080'
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=curso-local'
+```
+
+Após a inicialização da API, execute em outro terminal na pasta `backend`:
+
+```powershell
+newman run src/test/postman/DataSemFuncionamento.postman_collection.json --folder Seguranca --ignore-redirects
+```
+
+A pasta `Administracao` exige um administrador ativo fictício no banco isolado,
+uma sessão autenticada com papel ADMIN e principal UUID, e o token CSRF dessa
+sessão. Preencha `sessionId`, `csrfToken` e uma `dataFutura` útil por variáveis
+locais de execução. O usuário padrão do Spring Security não fornece a identidade
+exigida. A suíte MockMvc cobre o fluxo administrativo enquanto a autenticação
+local estiver pendente.
+
+Ao terminar, encerre a API com Ctrl+C e execute
+`docker stop maragobus-newman-calendario` para descartar o banco.

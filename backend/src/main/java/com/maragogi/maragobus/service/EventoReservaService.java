@@ -101,6 +101,24 @@ public class EventoReservaService {
             Usuario autor,
             String motivo,
             LocalDateTime dataHoraEvento) {
+        return registrarCancelamentoPorSuspensao(reserva, autor, motivo, dataHoraEvento, origemDoAutor(autor));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public EventoReservaResponse registrarCancelamentoPorExtensaoDeSuspensao(
+            Reserva reserva,
+            Usuario autor,
+            String motivo,
+            LocalDateTime dataHoraEvento) {
+        return registrarCancelamentoPorSuspensao(reserva, autor, motivo, dataHoraEvento, "SISTEMA");
+    }
+
+    private EventoReservaResponse registrarCancelamentoPorSuspensao(
+            Reserva reserva,
+            Usuario autor,
+            String motivo,
+            LocalDateTime dataHoraEvento,
+            String origem) {
         String motivoNormalizado = (motivo == null || motivo.isBlank())
                 ? "Reserva cancelada automaticamente por suspensão vigente."
                 : motivo.trim();
@@ -111,7 +129,8 @@ public class EventoReservaService {
                 StatusReserva.CANCELADA_POR_SUSPENSAO,
                 autor,
                 motivoNormalizado,
-                dataHoraEvento
+                dataHoraEvento,
+                origem
         );
     }
 
@@ -128,7 +147,8 @@ public class EventoReservaService {
                 StatusReserva.CANCELADA_SEM_FUNCIONAMENTO,
                 autor,
                 motivo,
-                dataHoraEvento
+                dataHoraEvento,
+                "SISTEMA"
         );
     }
 
@@ -193,6 +213,19 @@ public class EventoReservaService {
             Usuario autor,
             String motivo,
             LocalDateTime dataHoraEvento) {
+        return salvarEvento(reserva, tipoEvento, statusAnterior, statusNovo, autor, motivo, dataHoraEvento,
+                origemDoAutor(autor));
+    }
+
+    private EventoReservaResponse salvarEvento(
+            Reserva reserva,
+            TipoEventoReserva tipoEvento,
+            StatusReserva statusAnterior,
+            StatusReserva statusNovo,
+            Usuario autor,
+            String motivo,
+            LocalDateTime dataHoraEvento,
+            String origem) {
         String pontoNome = reserva.getPontoEmbarqueNomeSnapshot() != null
                 ? reserva.getPontoEmbarqueNomeSnapshot()
                 : (reserva.getPontoEmbarque() == null ? null : reserva.getPontoEmbarque().getNome());
@@ -206,7 +239,7 @@ public class EventoReservaService {
                 .autorId(autor == null ? null : autor.getId())
                 .autorNomeSnapshot(autor == null ? "SISTEMA" : autor.getNome())
                 .autorTipoSnapshot(autor == null ? null : autor.getTipoUsuario())
-                .origem(autor == null ? "SISTEMA" : "USUARIO")
+                .origem(origem)
                 .motivo(motivo)
                 .dataHoraEvento(dataHoraEvento)
                 .dataUtilizacaoSnapshot(reserva.getDataUtilizacao())
@@ -218,6 +251,10 @@ public class EventoReservaService {
                 .build());
 
         return mapear(salvo);
+    }
+
+    private String origemDoAutor(Usuario autor) {
+        return autor == null ? "SISTEMA" : "USUARIO";
     }
 
     private Usuario validarSolicitanteAtivo(UUID solicitanteId) {
