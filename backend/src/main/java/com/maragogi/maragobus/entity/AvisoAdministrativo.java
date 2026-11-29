@@ -40,6 +40,9 @@ public class AvisoAdministrativo {
     @Column(name = "data_hora_publicacao", nullable = false)
     private LocalDateTime dataHoraPublicacao;
 
+    @Column(name = "data_hora_expiracao")
+    private LocalDateTime dataHoraExpiracao;
+
     @Builder.Default
     @Column(nullable = false)
     private boolean arquivado = false;

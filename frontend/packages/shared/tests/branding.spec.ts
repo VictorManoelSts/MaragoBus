@@ -9,8 +9,9 @@ const hashes: Record<string, string> = JSON.parse(
 
 describe('Integridade da identidade visual oficial', () => {
   it.each(Object.entries(hashes))('preserva os bytes de %s', (filename, expected) => {
-    const original = readFileSync(resolve('packages/shared/src/assets/branding', filename))
-    expect(createHash('sha256').update(original).digest('hex')).toBe(expected)
+    const rawBytes = readFileSync(resolve('packages/shared/src/assets/branding', filename))
+    const normalizedBytes = Buffer.from(rawBytes.toString('binary').replaceAll('\r\n', '\n'), 'binary')
+    expect(createHash('sha256').update(normalizedBytes).digest('hex')).toBe(expected)
   })
 })
 

@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+﻿import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw, RouterHistory } from 'vue-router'
 import type { Pinia } from 'pinia'
 import { createAccessGuard } from '@maragobus/shared/auth/route-access'
@@ -22,7 +22,7 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, allowedRoles: ['admin'] },
     component: () => import('../layouts/AdminShell.vue'),
     children: adminNavigationItems.map(item => {
-      const page = adminPages[item.name]
+      const page = adminPages[item.name] ?? (item.name === 'announcements' ? () => import('../pages/AnnouncementsPage.vue') : undefined)
       return {
         path: item.path.slice(1),
         name: item.name,
@@ -53,3 +53,5 @@ export function createAdminRouter(history: RouterHistory = createWebHistory(impo
 }
 
 export default createAdminRouter()
+
+

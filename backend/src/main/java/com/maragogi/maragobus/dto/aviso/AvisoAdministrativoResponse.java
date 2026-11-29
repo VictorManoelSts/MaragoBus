@@ -15,6 +15,7 @@ public record AvisoAdministrativoResponse(
         UUID administradorResponsavelId,
         String administradorResponsavelNome,
         LocalDateTime dataHoraPublicacao,
+        LocalDateTime dataHoraExpiracao,
         boolean arquivado,
         LocalDateTime dataHoraArquivamento,
         UUID arquivadoPorId,

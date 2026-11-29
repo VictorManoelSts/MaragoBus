@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+﻿import { describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory } from 'vue-router'
 import { BaseCard } from '@maragobus/shared'
@@ -68,6 +68,11 @@ describe('Sidebar administrativa desktop', () => {
       expect(wrapper.get('main').text()).toContain('Dados fictícios')
       return
     }
+    if (path === '/avisos') {
+      expect(wrapper.get('main').text()).toContain('Novo aviso')
+      expect(wrapper.get('main').text()).toContain('Incluir arquivados')
+      return
+    }
     if (path === '/cursos') {
       expect(wrapper.get('main').text()).toContain('Novo curso')
       expect(wrapper.get('main').text()).toContain('Dados demonstrativos')
@@ -125,3 +130,4 @@ describe('Sidebar administrativa desktop', () => {
     expect(wrapper.findComponent(AdminSidebar).get('a[aria-current="page"]').text()).toBe('Painel')
   })
 })
+

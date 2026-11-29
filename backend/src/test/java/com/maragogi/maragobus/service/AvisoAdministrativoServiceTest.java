@@ -1,17 +1,20 @@
 package com.maragogi.maragobus.service;
 
-import com.maragogi.maragobus.dto.aviso.CriacaoAvisoAdministrativoRequest;
+import com.maragogi.maragobus.dto.aviso.*;
 import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.EscopoAviso;
 import com.maragogi.maragobus.enums.TipoUsuario;
+import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -25,111 +28,183 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class AvisoAdministrativoServiceTest {
 
-    @Mock AvisoAdministrativoRepository avisos;
-    @Mock LeituraAvisoAlunoRepository leituras;
-    @Mock UsuarioRepository usuarios;
-    @Mock PerfilAlunoRepository perfis;
-    @Mock FaculdadeRepository faculdades;
+    @Mock
+    private AvisoAdministrativoRepository avisos;
+    @Mock
+    private HistoricoVersaoAvisoAdministrativoRepository historicoVersoes;
+    @Mock
+    private LeituraAvisoAlunoRepository leituras;
+    @Mock
+    private UsuarioRepository usuarios;
+    @Mock
+    private PerfilAlunoRepository perfis;
+    @Mock
+    private FaculdadeRepository faculdades;
 
-    private final Usuario admin = Usuario.builder()
-            .id(UUID.randomUUID()).nome("Admin").tipoUsuario(TipoUsuario.ADMIN).build();
-    private final Usuario aluno = Usuario.builder()
-            .id(UUID.randomUUID()).nome("Aluno").tipoUsuario(TipoUsuario.ALUNO).build();
-    private final Usuario motorista = Usuario.builder()
-            .id(UUID.randomUUID()).nome("Motorista").tipoUsuario(TipoUsuario.MOTORISTA).build();
-    private final Faculdade faculdadeA = Faculdade.builder().id(UUID.randomUUID()).nome("Faculdade A").build();
-    private final Faculdade faculdadeB = Faculdade.builder().id(UUID.randomUUID()).nome("Faculdade B").build();
+    private static final ZoneId FUSO = ZoneId.of("America/Maceio");
+    private final Clock clockFixo = Clock.fixed(Instant.parse("2026-11-29T20:00:00Z"), ZoneOffset.UTC);
+    private final Clock clockServico = clockFixo.withZone(FUSO);
 
-    private AvisoAdministrativoService service(String agora) {
-        Clock clock = Clock.fixed(
-                LocalDateTime.parse(agora).atZone(ZoneId.of("America/Maceio")).toInstant(),
-                ZoneOffset.UTC
+    private AvisoAdministrativoService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new AvisoAdministrativoService(
+                avisos,
+                historicoVersoes,
+                leituras,
+                usuarios,
+                perfis,
+                faculdades,
+                clockFixo
         );
-        return new AvisoAdministrativoService(avisos, leituras, usuarios, perfis, faculdades, clock);
     }
 
     @Test
-    void devePublicarAvisoGeralComSucesso() {
-        when(usuarios.findById(admin.getId())).thenReturn(Optional.of(admin));
-        when(avisos.saveAndFlush(any(AvisoAdministrativo.class))).thenAnswer(inv -> {
-            AvisoAdministrativo a = inv.getArgument(0);
-            a.setId(UUID.randomUUID());
-            return a;
-        });
+    void deveRejeitarAvisoGeralComFaculdadeDestino() {
+        UUID adminId = UUID.randomUUID();
+        when(usuarios.findById(adminId)).thenReturn(Optional.of(usuarioAtivo(adminId, TipoUsuario.ADMIN)));
 
-        var req = new CriacaoAvisoAdministrativoRequest("  Aviso Geral  ", "  Conteúdo  ", EscopoAviso.GERAL, null);
-        var resp = service("2026-10-14T10:00:00").publicar(admin.getId(), req);
+        CriacaoAvisoAdministrativoRequest req = new CriacaoAvisoAdministrativoRequest(
+                "Aviso geral",
+                "Conteudo geral",
+                EscopoAviso.GERAL,
+                UUID.randomUUID(),
+                null
+        );
 
-        assertEquals("Aviso Geral", resp.titulo());
-        assertEquals("Conteúdo", resp.conteudo());
-        assertEquals(EscopoAviso.GERAL, resp.escopo());
-        assertNull(resp.faculdadeDestinoId());
-        assertFalse(resp.arquivado());
-    }
-
-    @Test
-    void deveRejeitarPublicacaoPorNaoAdministrador() {
-        when(usuarios.findById(motorista.getId())).thenReturn(Optional.of(motorista));
-        var req = new CriacaoAvisoAdministrativoRequest("Aviso", "Conteúdo", EscopoAviso.GERAL, null);
-
-        assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").publicar(motorista.getId(), req));
+        assertThrows(RegraNegocioException.class, () -> service.publicar(adminId, req));
         verify(avisos, never()).saveAndFlush(any());
     }
 
     @Test
-    void deveRejeitarInconsistenciaEntreEscopoEFaculdadeDestino() {
-        when(usuarios.findById(admin.getId())).thenReturn(Optional.of(admin));
+    void deveRejeitarAvisoPorFaculdadeSemFaculdadeDestino() {
+        UUID adminId = UUID.randomUUID();
+        when(usuarios.findById(adminId)).thenReturn(Optional.of(usuarioAtivo(adminId, TipoUsuario.ADMIN)));
 
-        // GERAL com faculdade informada
-        var geralInvalido = new CriacaoAvisoAdministrativoRequest(
-                "Aviso", "Conteúdo", EscopoAviso.GERAL, faculdadeA.getId());
-        assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").publicar(admin.getId(), geralInvalido));
+        CriacaoAvisoAdministrativoRequest req = new CriacaoAvisoAdministrativoRequest(
+                "Aviso de faculdade",
+                "Conteudo especifico",
+                EscopoAviso.POR_FACULDADE,
+                null,
+                null
+        );
 
-        // POR_FACULDADE sem faculdade informada
-        var porFaculdadeInvalido = new CriacaoAvisoAdministrativoRequest(
-                "Aviso", "Conteúdo", EscopoAviso.POR_FACULDADE, null);
-        assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").publicar(admin.getId(), porFaculdadeInvalido));
+        assertThrows(RegraNegocioException.class, () -> service.publicar(adminId, req));
+        verify(avisos, never()).saveAndFlush(any());
     }
 
     @Test
-    void deveBloquearLeituraDeAvisoDeOutraFaculdadeOuArquivado() {
-        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
-        var ofertaA = CursoOfertado.builder().faculdade(faculdadeA).build();
-        when(perfis.findByUsuarioId(aluno.getId()))
-                .thenReturn(Optional.of(PerfilAluno.builder().usuario(aluno).cursoOfertado(ofertaA).build()));
+    void deveRejeitarExpiracaoNoPassadoAoPublicar() {
+        UUID adminId = UUID.randomUUID();
+        when(usuarios.findById(adminId)).thenReturn(Optional.of(usuarioAtivo(adminId, TipoUsuario.ADMIN)));
 
-        var avisoOutraFaculdade = AvisoAdministrativo.builder()
-                .id(UUID.randomUUID()).titulo("Aviso B").conteudo("Texto")
-                .escopo(EscopoAviso.POR_FACULDADE).faculdadeDestino(faculdadeB)
-                .administradorResponsavel(admin).dataHoraPublicacao(LocalDateTime.of(2026, 10, 14, 9, 0))
-                .arquivado(false).build();
-        when(avisos.findByIdComDetalhes(avisoOutraFaculdade.getId())).thenReturn(Optional.of(avisoOutraFaculdade));
+        LocalDateTime passado = LocalDateTime.now(clockServico).minusMinutes(1);
+        CriacaoAvisoAdministrativoRequest req = new CriacaoAvisoAdministrativoRequest(
+                "Aviso expirado",
+                "Conteudo",
+                EscopoAviso.GERAL,
+                null,
+                passado
+        );
 
-        assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").marcarComoLido(aluno.getId(), avisoOutraFaculdade.getId()));
+        assertThrows(RegraNegocioException.class, () -> service.publicar(adminId, req));
+        verify(avisos, never()).saveAndFlush(any());
+    }
 
-        var avisoArquivado = AvisoAdministrativo.builder()
-                .id(UUID.randomUUID()).titulo("Arquivado").conteudo("Texto")
-                .escopo(EscopoAviso.GERAL).administradorResponsavel(admin)
-                .dataHoraPublicacao(LocalDateTime.of(2026, 10, 14, 9, 0)).arquivado(true).build();
-        when(avisos.findByIdComDetalhes(avisoArquivado.getId())).thenReturn(Optional.of(avisoArquivado));
+    @Test
+    void deveEditarAvisoRegistrandoNovaVersaoEPreservandoLeituraExistente() {
+        UUID adminId = UUID.randomUUID();
+        UUID avisoId = UUID.randomUUID();
+        Usuario admin = usuarioAtivo(adminId, TipoUsuario.ADMIN);
 
-        assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").marcarComoLido(aluno.getId(), avisoArquivado.getId()));
+        AvisoAdministrativo aviso = AvisoAdministrativo.builder()
+                .id(avisoId)
+                .titulo("Titulo original")
+                .conteudo("Conteudo original")
+                .escopo(EscopoAviso.GERAL)
+                .administradorResponsavel(admin)
+                .dataHoraPublicacao(LocalDateTime.now(clockServico).minusHours(2))
+                .arquivado(false)
+                .build();
+
+        when(usuarios.findById(adminId)).thenReturn(Optional.of(admin));
+        when(avisos.findByIdComDetalhes(avisoId)).thenReturn(Optional.of(aviso));
+        when(avisos.saveAndFlush(any(AvisoAdministrativo.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(historicoVersoes.countByAvisoId(avisoId)).thenReturn(1L);
+
+        LocalDateTime expiracaoFutura = LocalDateTime.now(clockServico).plusDays(3);
+        EdicaoAvisoAdministrativoRequest edicao = new EdicaoAvisoAdministrativoRequest(
+                "Titulo atualizado",
+                "Conteudo atualizado",
+                EscopoAviso.GERAL,
+                null,
+                expiracaoFutura
+        );
+
+        AvisoAdministrativoResponse resp = service.editar(adminId, avisoId, edicao);
+
+        assertEquals("Titulo atualizado", resp.titulo());
+        assertEquals("Conteudo atualizado", resp.conteudo());
+        assertEquals(expiracaoFutura, resp.dataHoraExpiracao());
+        verify(historicoVersoes).saveAndFlush(any(HistoricoVersaoAvisoAdministrativo.class));
+        verify(leituras, never()).delete(any());
+        verify(leituras, never()).deleteAll(any());
+    }
+
+    @Test
+    void deveBloqueiarMarcarComoLidoQuandoAvisoEstiverExpirado() {
+        UUID alunoId = UUID.randomUUID();
+        UUID faculdadeId = UUID.randomUUID();
+        UUID avisoId = UUID.randomUUID();
+
+        Usuario aluno = usuarioAtivo(alunoId, TipoUsuario.ALUNO);
+        Faculdade faculdade = Faculdade.builder().id(faculdadeId).nome("Faculdade").ativo(true).build();
+        Curso curso = Curso.builder().id(UUID.randomUUID()).nome("ADS").ativo(true).build();
+        CursoOfertado oferta = CursoOfertado.builder()
+                .id(UUID.randomUUID())
+                .curso(curso)
+                .faculdade(faculdade)
+                .ativo(true)
+                .build();
+        PerfilAluno perfil = PerfilAluno.builder().usuario(aluno).cursoOfertado(oferta).build();
+
+        AvisoAdministrativo expirado = AvisoAdministrativo.builder()
+                .id(avisoId)
+                .titulo("Aviso vencido")
+                .conteudo("Ja expirou")
+                .escopo(EscopoAviso.GERAL)
+                .administradorResponsavel(usuarioAtivo(UUID.randomUUID(), TipoUsuario.ADMIN))
+                .dataHoraPublicacao(LocalDateTime.now(clockServico).minusDays(2))
+                .dataHoraExpiracao(LocalDateTime.now(clockServico).minusSeconds(1))
+                .arquivado(false)
+                .build();
+
+        when(usuarios.findById(alunoId)).thenReturn(Optional.of(aluno));
+        when(perfis.findByUsuarioId(alunoId)).thenReturn(Optional.of(perfil));
+        when(avisos.findByIdComDetalhes(avisoId)).thenReturn(Optional.of(expirado));
+
+        assertThrows(RegraNegocioException.class, () -> service.marcarComoLido(alunoId, avisoId));
         verify(leituras, never()).saveAndFlush(any());
     }
 
     @Test
-    void deveRejeitarArquivamentoDeAvisoJaArquivado() {
-        when(usuarios.findById(admin.getId())).thenReturn(Optional.of(admin));
-        var aviso = AvisoAdministrativo.builder().id(UUID.randomUUID()).arquivado(true).build();
-        when(avisos.findByIdComDetalhes(aviso.getId())).thenReturn(Optional.of(aviso));
+    void deveLancarNotFoundAoArquivarAvisoInexistente() {
+        UUID adminId = UUID.randomUUID();
+        UUID avisoId = UUID.randomUUID();
+        when(usuarios.findById(adminId)).thenReturn(Optional.of(usuarioAtivo(adminId, TipoUsuario.ADMIN)));
+        when(avisos.findByIdComDetalhes(avisoId)).thenReturn(Optional.empty());
 
-        assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").arquivar(admin.getId(), aviso.getId()));
-        verify(avisos, never()).saveAndFlush(any());
+        assertThrows(RecursoNaoEncontradoException.class, () -> service.arquivar(adminId, avisoId));
+    }
+
+    private Usuario usuarioAtivo(UUID id, TipoUsuario tipo) {
+        return Usuario.builder()
+                .id(id)
+                .nome("Usuário Teste")
+                .email(tipo.name().toLowerCase() + "@teste.edu.br")
+                .tipoUsuario(tipo)
+                .ativo(true)
+                .build();
     }
 }

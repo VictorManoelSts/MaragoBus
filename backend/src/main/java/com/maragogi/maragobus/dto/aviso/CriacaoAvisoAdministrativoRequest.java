@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 public record CriacaoAvisoAdministrativoRequest(
@@ -16,5 +17,6 @@ public record CriacaoAvisoAdministrativoRequest(
         String conteudo,
         @NotNull(message = "O escopo do aviso é obrigatório.")
         EscopoAviso escopo,
-        UUID faculdadeDestinoId
+        UUID faculdadeDestinoId,
+        LocalDateTime dataHoraExpiracao
 ) {}

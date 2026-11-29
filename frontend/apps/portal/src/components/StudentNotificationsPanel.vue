@@ -126,6 +126,12 @@ function markAllAsRead(event: MouseEvent) {
       </div>
 
       <div class="notification-panel__content min-h-0 space-y-3 overflow-y-auto overscroll-contain p-4 wrap-anywhere">
+        <div v-if="store.error" role="alert" class="rounded-control border border-danger bg-surface p-3 text-helper text-danger">
+          <p>{{ store.error }}</p>
+          <BaseButton variant="outline" size="sm" class="mt-2" @click="store.refresh()">
+            Tentar novamente
+          </BaseButton>
+        </div>
         <p v-if="!store.notifications.length" class="text-body text-muted">Você ainda não tem notificações.</p>
         <template v-else>
           <div class="flex flex-wrap items-center justify-between gap-2">
