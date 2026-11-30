@@ -44,4 +44,5 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
     boolean existsByCpf(String cpf);
 
     boolean existsByEmailIgnoreCase(String email);
+    boolean existsByTipoUsuario(TipoUsuario tipoUsuario);
 }

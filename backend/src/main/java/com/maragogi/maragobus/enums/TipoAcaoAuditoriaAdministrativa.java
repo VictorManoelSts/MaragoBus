@@ -1,6 +1,7 @@
 package com.maragogi.maragobus.enums;
 
 public enum TipoAcaoAuditoriaAdministrativa {
+    BOOTSTRAP_ADMIN,
     ATIVACAO_USUARIO,
     DESATIVACAO_USUARIO,
     ATUALIZACAO_VINCULO_ACADEMICO,
