@@ -19,5 +19,6 @@ public record DistribuicaoTransporteResponse(
         UUID publicadoPorId,
         String publicadoPorNome,
         LocalDateTime dataHoraPublicacao,
-        List<ItemDistribuicaoResponse> itens
+        List<ItemDistribuicaoResponse> itens,
+        PublicacaoDistribuicaoResponse ultimaPublicacao
 ) {}
