@@ -7,13 +7,13 @@ import com.maragogi.maragobus.dto.distribuicao.SalvarDistribuicaoRequest;
 import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.AcaoAuditoriaDistribuicao;
 import com.maragogi.maragobus.enums.StatusDistribuicaoTransporte;
-import com.maragogi.maragobus.enums.StatusReserva;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
-import com.maragogi.maragobus.repository.projection.ResumoReservasPorFaculdadePonto;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -24,6 +24,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -37,8 +38,8 @@ class DistribuicaoTransporteServiceTest {
     @Mock ItemDistribuicaoTransporteRepository itensRepository;
     @Mock HistoricoDistribuicaoTransporteRepository historicoRepository;
     @Mock UsuarioRepository usuarios;
+    @Mock PublicacaoDistribuicaoRepository publicacoes;
     @Mock FaculdadeRepository faculdades;
-    @Mock ReservaRepository reservas;
     @Mock DataSemFuncionamentoRepository datasSemFuncionamento;
 
     private final Usuario motorista1 = Usuario.builder()
@@ -55,13 +56,14 @@ class DistribuicaoTransporteServiceTest {
                 ZoneOffset.UTC
         );
         return new DistribuicaoTransporteService(
-                distribuicoes, itensRepository, historicoRepository, usuarios, faculdades,
-                reservas, datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock
+                distribuicoes, itensRepository, historicoRepository, publicacoes, usuarios, faculdades,
+                datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock
         );
     }
 
     @Test
     void deveCriarRascunhoRegistrandoAuditoria() {
+        when(publicacoes.bloquearMotoristasAtivos(anySet())).thenReturn(true);
         when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
         when(faculdades.findById(faculdadeA.getId())).thenReturn(Optional.of(faculdadeA));
         when(distribuicoes.findByDataUtilizacaoComLock(data)).thenReturn(Optional.empty());
@@ -78,7 +80,7 @@ class DistribuicaoTransporteServiceTest {
         var req = new SalvarDistribuicaoRequest(data, null,
                 List.of(new ItemDistribuicaoRequest(faculdadeA.getId(), motorista1.getId())));
 
-        var resp = service("2026-10-14T10:00:00").salvarRascunho(motorista1.getId(), req);
+        var resp = service("2026-10-14T11:00:00").salvarRascunho(motorista1.getId(), req);
 
         assertEquals(StatusDistribuicaoTransporte.RASCUNHO, resp.status());
         assertEquals(1, resp.numeroRevisao());
@@ -101,7 +103,7 @@ class DistribuicaoTransporteServiceTest {
                 List.of(new ItemDistribuicaoRequest(faculdadeA.getId(), motorista2.getId())));
 
         var erro = assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").salvarRascunho(motorista2.getId(), req));
+                () -> service("2026-10-14T11:00:00").salvarRascunho(motorista2.getId(), req));
         assertTrue(erro.getMessage().contains("Conflito de versão"));
         verify(historicoRepository, never()).save(any());
     }
@@ -117,7 +119,7 @@ class DistribuicaoTransporteServiceTest {
         ));
 
         assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").salvarRascunho(motorista1.getId(), req));
+                () -> service("2026-10-14T11:00:00").salvarRascunho(motorista1.getId(), req));
         verify(distribuicoes, never()).saveAndFlush(any());
     }
 
@@ -126,18 +128,42 @@ class DistribuicaoTransporteServiceTest {
         when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
         var req = new SalvarDistribuicaoRequest(data, null, List.of());
 
-        // Após 17:00 no próprio dia
+        // À meia-noite do dia seguinte
         assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T17:00:00").salvarRascunho(motorista1.getId(), req));
+                () -> service("2026-10-15T00:00:00").salvarRascunho(motorista1.getId(), req));
 
         // Data cadastrada sem funcionamento
         when(datasSemFuncionamento.existsByData(data)).thenReturn(true);
         assertThrows(RegraNegocioException.class,
-                () -> service("2026-10-14T10:00:00").salvarRascunho(motorista1.getId(), req));
+                () -> service("2026-10-14T11:00:00").salvarRascunho(motorista1.getId(), req));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-10-14T10:59:59.999999", "2026-10-15T00:00:00"})
+    void deveRejeitarEdicaoForaDaJanela(String instante) {
+        when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
+        assertThrows(RegraNegocioException.class, () -> service(instante)
+                .salvarRascunho(motorista1.getId(), new SalvarDistribuicaoRequest(data, null, List.of())));
+        verifyNoInteractions(distribuicoes, publicacoes);
+    }
+
+    @Test
+    void devePermitirAdminConsultarSemPoderPublicar() {
+        var admin = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(TipoUsuario.ADMIN).build();
+        when(usuarios.findById(admin.getId())).thenReturn(Optional.of(admin));
+        var rascunho = DistribuicaoTransporte.builder().id(UUID.randomUUID()).dataUtilizacao(data)
+                .ultimoEditor(motorista1).build();
+        when(distribuicoes.findByDataUtilizacao(data)).thenReturn(Optional.of(rascunho));
+        var service = service("2026-10-14T11:00:00");
+        assertEquals(StatusDistribuicaoTransporte.RASCUNHO, service.consultarPorData(admin.getId(), data).status());
+        assertThrows(RegraNegocioException.class,
+                () -> service.publicar(admin.getId(), new PublicarDistribuicaoRequest(data, 0L)));
+        verify(distribuicoes, never()).findByDataUtilizacaoComLock(any());
     }
 
     @Test
     void deveRejeitarPublicacaoQuandoFaltarCoberturaDeFaculdadeComReservas() {
+        when(publicacoes.bloquearMotoristasAtivos(anySet())).thenReturn(true);
         when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
         var dist = DistribuicaoTransporte.builder()
                 .id(UUID.randomUUID()).dataUtilizacao(data).versao(0L).numeroRevisao(1).ultimoEditor(motorista1).build();
@@ -145,10 +171,8 @@ class DistribuicaoTransporteServiceTest {
         when(itensRepository.findByDistribuicaoIdOrdenado(dist.getId())).thenReturn(List.of(
                 ItemDistribuicaoTransporte.builder().distribuicao(dist).faculdade(faculdadeA).motorista(motorista1).build()
         ));
-        when(reservas.resumirPorFaculdadeEPonto(data, StatusReserva.CONFIRMADA)).thenReturn(List.of(
-                new ResumoReservasPorFaculdadePonto(faculdadeA.getId(), "Faculdade A", UUID.randomUUID(), "Centro", 3L),
-                new ResumoReservasPorFaculdadePonto(faculdadeB.getId(), "Faculdade B", UUID.randomUUID(), "Centro", 2L)
-        ));
+        when(publicacoes.consultarCobertura(data)).thenReturn(new PublicacaoDistribuicaoRepository.Cobertura(
+                2L, Set.of(faculdadeA.getId(), faculdadeB.getId()), false));
 
         var erro = assertThrows(RegraNegocioException.class,
                 () -> service("2026-10-14T11:00:00").publicar(motorista1.getId(), new PublicarDistribuicaoRequest(data, 0L)));
