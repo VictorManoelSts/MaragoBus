@@ -12,6 +12,8 @@ import com.maragogi.maragobus.repository.CursoRepository;
 import com.maragogi.maragobus.repository.FaculdadeRepository;
 import com.maragogi.maragobus.service.CursoOfertadoService;
 import com.maragogi.maragobus.service.CursoService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +21,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +39,16 @@ class CursoIntegrationTest {
     @Autowired private CursoRepository repositorio;
     @Autowired private FaculdadeRepository faculdades;
     @Autowired private CursoOfertadoRepository ofertasRepository;
+    @Autowired private JdbcTemplate jdbc;
+
+    @BeforeEach
+    @AfterEach
+    void limparBanco() {
+        jdbc.execute("DELETE FROM perfil_aluno WHERE curso_ofertado_id IN (SELECT id FROM cursos_ofertados)");
+        jdbc.execute("DELETE FROM cursos_ofertados");
+        jdbc.execute("DELETE FROM cursos");
+        jdbc.execute("DELETE FROM faculdades");
+    }
 
     @Test
     void persisteDesativacaoFiltraPaginacaoEImpedeNovaOferta() {

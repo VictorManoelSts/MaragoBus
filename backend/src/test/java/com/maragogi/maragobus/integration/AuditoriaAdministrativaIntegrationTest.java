@@ -71,6 +71,8 @@ class AuditoriaAdministrativaIntegrationTest {
 
     private void limpar() {
         jdbc.execute("truncate table eventos_auditoria_administrativa");
+        jdbc.execute("DELETE FROM perfil_aluno WHERE curso_ofertado_id IN (SELECT id FROM cursos_ofertados)");
+        jdbc.execute("DELETE FROM cursos_ofertados");
         cursoRepository.deleteAllInBatch();
     }
 
@@ -97,7 +99,6 @@ class AuditoriaAdministrativaIntegrationTest {
         assertEquals(adminId, evento.getAutorId());
         assertEquals("corr-pg-1", evento.getCorrelationId());
 
-        // Trigger no PostgreSQL deve bloquear UPDATE e DELETE
         assertThrows(DataAccessException.class, () ->
                 jdbc.update("UPDATE eventos_auditoria_administrativa SET motivo = 'adulterado' WHERE id = ?", evento.getId()));
         assertThrows(DataAccessException.class, () ->
@@ -110,7 +111,6 @@ class AuditoriaAdministrativaIntegrationTest {
 
         assertThrows(RegraNegocioException.class, () -> transacao.executeWithoutResult(status -> {
             var curso = cursoRepository.saveAndFlush(Curso.builder().nome("Arquitetura").build());
-            // Falha proposital por conter CPF completo na auditoria obrigatória
             auditoriaService.registrarAcaoAdmin(
                     TipoAcaoAuditoriaAdministrativa.ATUALIZACAO_CURSO,
                     "Curso",
@@ -122,7 +122,6 @@ class AuditoriaAdministrativaIntegrationTest {
             );
         }));
 
-        // Tanto o curso quanto o evento de auditoria devem ter sofrido rollback
         assertEquals(0, cursoRepository.count());
         assertEquals(0, auditoriaRepository.count());
     }
