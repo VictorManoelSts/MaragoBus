@@ -1,10 +1,14 @@
 package com.maragogi.maragobus.security;
 
 import com.maragogi.maragobus.config.JwtConfig;
+import com.maragogi.maragobus.dto.usuario.AlteracaoSenhaRequest;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.entity.SessaoAutenticada;
+import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.SessaoAutenticadaRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
+import com.maragogi.maragobus.service.UsuarioService;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -27,7 +31,10 @@ import java.util.UUID;
 
 @Service
 public class AutenticacaoService {
+    public static final String TROCA_SENHA_OBRIGATORIA = "TROCA_SENHA_OBRIGATORIA";
+
     private final UsuarioRepository usuarios;
+    private final UsuarioService cadastro;
     private final SessaoAutenticadaRepository sessoes;
     private final PasswordEncoder senhas;
     private final JwtEncoder encoder;
@@ -35,8 +42,9 @@ public class AutenticacaoService {
     private final SecureRandom aleatorio = new SecureRandom();
 
     public AutenticacaoService(UsuarioRepository usuarios, SessaoAutenticadaRepository sessoes,
-                               PasswordEncoder senhas, JwtEncoder encoder) {
+                               PasswordEncoder senhas, JwtEncoder encoder, UsuarioService cadastro) {
         this.usuarios = usuarios;
+        this.cadastro = cadastro;
         this.sessoes = sessoes;
         this.senhas = senhas;
         this.encoder = encoder;
@@ -46,7 +54,7 @@ public class AutenticacaoService {
     @Transactional
     public Tokens login(String cpf, String senha) {
         String normalizado = cpf == null ? "" : cpf.strip().replace(".", "").replace("-", "");
-        if (senha == null || senha.isEmpty() || senha.getBytes(StandardCharsets.UTF_8).length > 72) {
+        if (senha == null || senha.isEmpty() || excedeLimiteBCrypt(senha)) {
             throw credenciaisInvalidas();
         }
         var hash = normalizado.matches("[0-9]{11}") ? usuarios.buscarHashPorCpf(normalizado) : Optional.<String>empty();
@@ -103,6 +111,25 @@ public class AutenticacaoService {
         }
     }
 
+    @Transactional
+    public void alterarSenhaObrigatoria(IdentidadeSessao identidade, AlteracaoSenhaRequest dados) {
+        Usuario usuario = usuarios.bloquearParaAutenticacao(identidade.usuarioId())
+                .filter(Usuario::podeAutenticar)
+                .orElseThrow(AutenticacaoService::credenciaisInvalidas);
+        validarSessao(identidade.sessaoId(), usuario.getId());
+        if (!usuario.isAlteracaoSenhaObrigatoria()) {
+            throw new AccessDeniedException("Acesso negado.");
+        }
+        if (excedeLimiteBCrypt(dados.senhaAtual())) {
+            throw new RegraNegocioException("A senha atual está incorreta.");
+        }
+
+        cadastro.alterarSenha(usuario.getId(), dados);
+        usuario.setAlteracaoSenhaObrigatoria(false);
+        usuarios.flush();
+        sessoes.revogarTodas(usuario.getId(), Instant.now(), "ALTERACAO_SENHA");
+    }
+
     private Tokens emitir(SessaoAutenticada sessao, Instant agora) {
         byte[] bytes = new byte[32];
         aleatorio.nextBytes(bytes);
@@ -127,22 +154,33 @@ public class AutenticacaoService {
         }
     }
 
+    private static boolean excedeLimiteBCrypt(String senha) {
+        return senha.getBytes(StandardCharsets.UTF_8).length > 72;
+    }
+
     public UsernamePasswordAuthenticationToken autenticar(Jwt jwt) {
         UUID id = uuid(jwt.getSubject());
         UUID sessaoId = uuid(jwt.getClaimAsString("sid"));
-        sessoes.buscar(sessaoId, id).filter(sessao -> sessao.validaEm(Instant.now()))
-                .orElseThrow(AutenticacaoService::credenciaisInvalidas);
         Usuario usuario = usuarios.findById(id).filter(Usuario::podeAutenticar)
                 .orElseThrow(AutenticacaoService::credenciaisInvalidas);
+        // Le a sessao depois do usuario para detectar revogacoes da troca de senha concorrente.
+        validarSessao(sessaoId, id);
         Object principal = switch (usuario.getTipoUsuario()) {
             case ALUNO -> new AlunoAutenticado(id);
             case MOTORISTA -> new MotoristaAutenticado(id);
             case ADMIN -> new AdministradorAutenticado(id);
         };
+        String autoridade = usuario.isAlteracaoSenhaObrigatoria()
+                ? TROCA_SENHA_OBRIGATORIA : "ROLE_" + usuario.getTipoUsuario().name();
         var autenticado = UsernamePasswordAuthenticationToken.authenticated(principal, null,
-                List.of(new SimpleGrantedAuthority("ROLE_" + usuario.getTipoUsuario().name())));
+                List.of(new SimpleGrantedAuthority(autoridade)));
         autenticado.setDetails(new IdentidadeSessao(id, sessaoId));
         return autenticado;
+    }
+
+    private void validarSessao(UUID sessaoId, UUID usuarioId) {
+        sessoes.buscar(sessaoId, usuarioId).filter(sessao -> sessao.validaEm(Instant.now()))
+                .orElseThrow(AutenticacaoService::credenciaisInvalidas);
     }
 
     private static UUID uuid(String valor) {

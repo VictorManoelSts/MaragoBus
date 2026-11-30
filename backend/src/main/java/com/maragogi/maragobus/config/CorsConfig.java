@@ -59,7 +59,11 @@ public class CorsConfig {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/solicitacoes-cadastro",
                                 "/api/solicitacoes-cadastro/verificar-email").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/auth/logout", "/api/auth/logout-all").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/alterar-senha")
+                        .hasAuthority(AutenticacaoService.TROCA_SENHA_OBRIGATORIA)
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout-all")
+                        .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
                         .requestMatchers("/api/alunos/me/perfil", "/api/reservas", "/api/reservas/**",
                                 "/api/avisos/aluno", "/api/avisos/*/leitura").hasRole("ALUNO")
                         .requestMatchers("/api/motorista/**").hasRole("MOTORISTA")

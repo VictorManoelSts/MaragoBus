@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -30,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -81,6 +83,107 @@ class BootstrapAdminIntegrationTest {
         assertThat(jwt.decode(JsonPath.read(resposta, "$.accessToken")).getSubject())
                 .isEqualTo(admin.getId().toString());
         assertThat(logs.getAll()).doesNotContain(senha, admin.getSenha(), CPF, EMAIL);
+    }
+
+    @Test
+    void exigeTrocaNoPrimeiroAcessoERevogaTodasAsSessoes() throws Exception {
+        executar(configuracao());
+        String primeira = login(senha).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String segunda = login(senha).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String token = JsonPath.read(primeira, "$.accessToken");
+        String outroToken = JsonPath.read(segunda, "$.accessToken");
+        String nova = "NovaSenhaFicticia89!";
+
+        assertThat(primeira).doesNotContain(senha, "alteracaoSenhaObrigatoria");
+        assertThat(jwt.decode(token).getClaims()).doesNotContainKey("alteracaoSenhaObrigatoria");
+        acesso(token).andExpect(status().isForbidden());
+        alterar(null, senha, nova).andExpect(status().isUnauthorized());
+        alterar(token, "SenhaIncorreta89!", nova).andExpect(status().isConflict());
+        alterar(token, senha, senha).andExpect(status().isConflict());
+        alterar(token, senha, "curta").andExpect(status().isBadRequest());
+        acesso(outroToken).andExpect(status().isForbidden());
+        var renovada = renovar(primeira).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        acesso(JsonPath.read(renovada, "$.accessToken")).andExpect(status().isForbidden());
+
+        alterar(token, senha, nova).andExpect(status().isNoContent());
+        acesso(token).andExpect(status().isUnauthorized());
+        acesso(outroToken).andExpect(status().isUnauthorized());
+        renovar(renovada).andExpect(status().isUnauthorized());
+        renovar(segunda).andExpect(status().isUnauthorized());
+        login(senha).andExpect(status().isUnauthorized());
+        String novoLogin = login(nova).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        acesso(JsonPath.read(novoLogin, "$.accessToken")).andExpect(status().isOk());
+        alterar(JsonPath.read(novoLogin, "$.accessToken"), nova, senha).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void rejeitaSenhaAtualComSufixoAlemDoLimiteBCrypt() throws Exception {
+        String inicial = "a".repeat(72);
+        executar(configuracao().withPropertyValues("MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD=" + inicial));
+        String resposta = login(inicial).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String token = JsonPath.read(resposta, "$.accessToken");
+        String nova = "NovaSenhaFicticia89!";
+        alterar(token, inicial + "b", nova).andExpect(status().isConflict());
+        alterar(token, inicial, nova).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void falhaDepoisDaRevogacaoReverteSenhaIndicadorESessoes() throws Exception {
+        executar(configuracao());
+        var admin = usuarios.findByCpf(CPF).orElseThrow();
+        String resposta = login(senha).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String token = JsonPath.read(resposta, "$.accessToken");
+        String nova = "NovaSenhaFicticia89!";
+
+        jdbc.execute("""
+                CREATE FUNCTION falhar_revogacao_bootstrap() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'falha injetada';
+                END;
+                $$
+                """);
+        try {
+            jdbc.execute("""
+                    CREATE TRIGGER teste_falha_revogacao AFTER UPDATE ON sessoes_autenticadas
+                    FOR EACH ROW WHEN (NEW.revogada_em IS NOT NULL)
+                    EXECUTE FUNCTION falhar_revogacao_bootstrap()
+                    """);
+            alterar(token, senha, nova).andExpect(status().is5xxServerError());
+            assertThat(usuarios.findByCpf(CPF).orElseThrow().getSenha()).isEqualTo(admin.getSenha());
+            acesso(token).andExpect(status().isForbidden());
+            renovar(resposta).andExpect(status().isOk());
+            login(nova).andExpect(status().isUnauthorized());
+        } finally {
+            jdbc.execute("DROP FUNCTION falhar_revogacao_bootstrap() CASCADE");
+        }
+        alterar(token, senha, nova).andExpect(status().isNoContent());
+    }
+
+    private ResultActions login(String senhaInformada) throws Exception {
+        return mvc.perform(post("/api/auth/login").contentType("application/json").content("""
+                {"cpf":"%s","senha":"%s"}
+                """.formatted(CPF, senhaInformada)));
+    }
+
+    private ResultActions acesso(String token) throws Exception {
+        return mvc.perform(get("/api/usuarios").header("Authorization", "Bearer " + token));
+    }
+
+    private ResultActions alterar(String token, String atual, String nova) throws Exception {
+        var requisicao = post("/api/auth/alterar-senha").contentType("application/json").content("""
+                {"senhaAtual":"%s","novaSenha":"%s"}
+                """.formatted(atual, nova));
+        if (token != null) {
+            requisicao.header("Authorization", "Bearer " + token);
+        }
+        return mvc.perform(requisicao);
+    }
+
+    private ResultActions renovar(String resposta) throws Exception {
+        String refresh = JsonPath.read(resposta, "$.refreshToken");
+        return mvc.perform(post("/api/auth/refresh").contentType("application/json").content("""
+                {"refreshToken":"%s"}
+                """.formatted(refresh)));
     }
 
     @Test

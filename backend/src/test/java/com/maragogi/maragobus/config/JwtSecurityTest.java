@@ -9,6 +9,7 @@ import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.repository.UsuarioRepository;
 import com.maragogi.maragobus.security.AutenticacaoService;
 import com.maragogi.maragobus.service.CursoService;
+import com.maragogi.maragobus.service.UsuarioService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -53,6 +54,25 @@ class JwtSecurityTest {
     @MockitoBean UsuarioRepository usuarios;
     @MockitoBean SessaoAutenticadaRepository sessoes;
     @MockitoBean CursoService cursos;
+    @MockitoBean UsuarioService cadastro;
+
+    @Test
+    void restringeJwtParaTrocaObrigatoriaEUsaSomenteATitularidadeDoToken() throws Exception {
+        var usuario = usuario(TipoUsuario.ADMIN);
+        usuario.setAlteracaoSenhaObrigatoria(true);
+        when(usuarios.bloquearParaAutenticacao(usuario.getId())).thenReturn(Optional.of(usuario));
+        String token = bearer(token());
+        mvc.perform(get(CURSOS).header("Authorization", token)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/logout-all").header("Authorization", token)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/alterar-senha").header("Authorization", token)
+                        .header("X-Admin-Id", UUID.randomUUID()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"senhaAtual":"SenhaCorreta","novaSenha":"NovaSenhaFicticia89!"}
+                                """))
+                .andExpect(status().isNoContent());
+        org.mockito.Mockito.verify(cadastro).alterarSenha(eq(usuario.getId()), any());
+        org.mockito.Mockito.verify(sessoes).revogarTodas(eq(usuario.getId()), any(), eq("ALTERACAO_SENHA"));
+    }
 
     @Test
     void autenticaCpfFormatadoComBCrypt() throws Exception {

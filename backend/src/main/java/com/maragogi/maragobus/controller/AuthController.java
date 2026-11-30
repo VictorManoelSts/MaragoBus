@@ -1,8 +1,10 @@
 package com.maragogi.maragobus.controller;
 
+import com.maragogi.maragobus.dto.usuario.AlteracaoSenhaRequest;
 import com.maragogi.maragobus.security.AutenticacaoService;
 import com.maragogi.maragobus.security.AutenticacaoService.IdentidadeSessao;
 import com.maragogi.maragobus.security.AutenticacaoService.Tokens;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +36,12 @@ public class AuthController {
     public ResponseEntity<Void> logout(Authentication autenticado) {
         var identidade = (IdentidadeSessao) autenticado.getDetails();
         autenticacao.logout(identidade.usuarioId(), identidade.sessaoId());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(value = "/alterar-senha", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> alterarSenha(Authentication autenticado, @Valid @RequestBody AlteracaoSenhaRequest dados) {
+        autenticacao.alterarSenhaObrigatoria((IdentidadeSessao) autenticado.getDetails(), dados);
         return ResponseEntity.noContent().build();
     }
 

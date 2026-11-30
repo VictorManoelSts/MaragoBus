@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import jakarta.persistence.*;
 import lombok.*;
@@ -38,6 +39,10 @@ public class Usuario {
 
     @Column(nullable = false, length = 254)
     private String senha;
+
+    @JsonIgnore
+    @Column(nullable = false)
+    private boolean alteracaoSenhaObrigatoria;
 
     @Builder.Default
     @Column(nullable = false)

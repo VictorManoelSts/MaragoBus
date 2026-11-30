@@ -40,6 +40,7 @@ public class BootstrapAdminService {
         }
 
         var admin = cadastro.cadastrarAdministrativo(dados, TipoUsuario.ADMIN);
+        usuarios.findById(admin.id()).orElseThrow().setAlteracaoSenhaObrigatoria(true);
         auditoria.registrarAcaoSistema(TipoAcaoAuditoriaAdministrativa.BOOTSTRAP_ADMIN,
                 "USUARIO", admin.id(), "Criacao inicial do administrador", null, null);
     }

@@ -62,10 +62,14 @@ public class SessaoAutenticadaRepository {
     }
 
     public void revogarTodas(UUID usuarioId, Instant agora) {
+        revogarTodas(usuarioId, agora, "LOGOUT_ALL");
+    }
+
+    public void revogarTodas(UUID usuarioId, Instant agora, String motivo) {
         jdbc.sql("""
-                update sessoes_autenticadas set revogada_em = ?, motivo_revogacao = 'LOGOUT_ALL'
+                update sessoes_autenticadas set revogada_em = ?, motivo_revogacao = ?
                 where usuario_id = ? and revogada_em is null
-                """).params(data(agora), usuarioId).update();
+                """).params(data(agora), motivo, usuarioId).update();
     }
 
     private static SessaoAutenticada sessao(ResultSet rs) throws SQLException {
