@@ -236,7 +236,7 @@ public class ReservaService {
         LocalDateTime agora = LocalDateTime.now(clock);
         if (reserva == null || !reserva.getAluno().getId().equals(alunoId)
                 || reserva.getStatusReserva() != StatusReserva.CONFIRMADA
-                || !reserva.getDataUtilizacao().equals(agora.toLocalDate())
+                || reserva.getDataUtilizacao().isAfter(agora.toLocalDate())
                 || !regrasTemporais.atingiuFechamentoDoDia(agora)
                 || reserva.getPontoEmbarque().isAtivo()) {
             return;

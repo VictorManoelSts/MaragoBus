@@ -329,6 +329,46 @@ class EventoReservaIntegrationTest {
         fail("A segunda operação deve aguardar o lock do aluno.");
     }
 
+
+    @Test
+    void deveRecuperarFechamentoAtrasadoAposViradaDeDataPreservandoRegularizadasEIdempotencia() {
+        jdbc.update("update pontos_embarque set ativo = true where id = ?", pontoInicialId);
+        relogio.definir("2026-10-14T09:00:00");
+        UUID reservaAtrasadaId = criarReservaComPontoInativo();
+
+        relogio.definir("2026-10-14T10:59:00");
+        fechamento.executar();
+        assertEquals(StatusReserva.CONFIRMADA, reservas.findById(reservaAtrasadaId).orElseThrow().getStatusReserva());
+
+        // Indisponibilidade das 10h59 ate a retomada no dia seguinte as 11h
+        relogio.definir("2026-10-15T11:00:00");
+        fechamento.executar();
+
+        var cancelada = reservas.findById(reservaAtrasadaId).orElseThrow();
+        assertEquals(StatusReserva.CANCELADA_POR_PONTO_INATIVO, cancelada.getStatusReserva());
+        assertEquals(LocalDateTime.of(2026, 10, 15, 11, 0), cancelada.getDataHoraCancelamento());
+        int quantidadeEventosAposPrimeiroFechamento = eventoReservaService.consultarPorReserva(alunoId, reservaAtrasadaId).size();
+        assertEquals(2, quantidadeEventosAposPrimeiroFechamento);
+
+        // Reexecucao nao duplica evento nem altera a reserva cancelada
+        fechamento.executar();
+        assertEquals(quantidadeEventosAposPrimeiroFechamento,
+                eventoReservaService.consultarPorReserva(alunoId, reservaAtrasadaId).size());
+        assertEquals(cancelada.getDataHoraCancelamento(),
+                reservas.findById(reservaAtrasadaId).orElseThrow().getDataHoraCancelamento());
+
+        // Ponto regularizado antes das 11h mantem reserva confirmada
+        jdbc.update("update pontos_embarque set ativo = true where id = ?", pontoInicialId);
+        relogio.definir("2026-10-15T09:00:00");
+        UUID reservaRegularizadaId = criarReservaComPontoInativo();
+        relogio.definir("2026-10-15T10:59:59");
+        alterarPonto(reservaRegularizadaId);
+        relogio.definir("2026-10-15T11:00:00");
+        fechamento.executar();
+
+        assertEquals(StatusReserva.CONFIRMADA, reservas.findById(reservaRegularizadaId).orElseThrow().getStatusReserva());
+    }
+
     private UUID criarReservaComPontoInativo() {
         var reserva = reservaService.reservarProximaDataDisponivel(alunoId);
         pontoEmbarqueService.desativar(pontoInicialId);
