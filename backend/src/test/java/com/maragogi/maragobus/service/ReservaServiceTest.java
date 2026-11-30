@@ -33,7 +33,12 @@ class ReservaServiceTest {
     private static ValidatorFactory validatorFactory;
     private final Usuario aluno = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(TipoUsuario.ALUNO).build();
     private final PontoEmbarque ponto = PontoEmbarque.builder().id(UUID.randomUUID()).nome("Centro").build();
-    private final PerfilAluno perfil = PerfilAluno.builder().usuario(aluno).pontoEmbarquePadrao(ponto).build();
+    private final Faculdade faculdade = Faculdade.builder().id(UUID.randomUUID()).nome("Faculdade").build();
+    private final Curso curso = Curso.builder().id(UUID.randomUUID()).nome("Direito").build();
+    private final CursoOfertado oferta = CursoOfertado.builder().id(UUID.randomUUID()).faculdade(faculdade)
+            .curso(curso).modalidadeEnsino(ModalidadeEnsino.PRESENCIAL).build();
+    private final PerfilAluno perfil = PerfilAluno.builder().usuario(aluno).pontoEmbarquePadrao(ponto)
+            .cursoOfertado(oferta).semestreAtual(2).build();
     private final LocalDate data = LocalDate.of(2026, 10, 12);
     private final CriacaoReservaRequest dados = new CriacaoReservaRequest(data);
 
@@ -62,6 +67,13 @@ class ReservaServiceTest {
             assertEquals(StatusReserva.CONFIRMADA, reserva.getStatusReserva());
             assertNull(reserva.getDataHoraCancelamento());
             assertNull(reserva.getId());
+            assertEquals(faculdade.getId(), reserva.getFaculdadeIdSnapshot());
+            assertEquals(faculdade.getNome(), reserva.getFaculdadeNomeSnapshot());
+            assertEquals(curso.getNome(), reserva.getCursoNomeSnapshot());
+            assertEquals(curso.getId(), reserva.getCursoIdSnapshot());
+            assertEquals(oferta.getId(), reserva.getCursoOfertadoIdSnapshot());
+            assertEquals(ModalidadeEnsino.PRESENCIAL, reserva.getModalidadeEnsinoSnapshot());
+            assertEquals(2, reserva.getSemestreSnapshot());
             reserva.setId(UUID.randomUUID());
             return reserva;
         });
@@ -89,6 +101,14 @@ class ReservaServiceTest {
         ordem.verify(suspensoes).existsSuspensaoVigenteParaData(aluno.getId(), data);
         ordem.verify(reservas).existsByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), data, StatusReserva.CONFIRMADA);
         ordem.verify(reservas).save(any());
+    }
+
+    @Test void deveRejeitarReservaSemVinculoAcademicoCompleto() {
+        perfilDisponivel();
+        perfil.setCursoOfertado(null);
+        assertThrows(RegraNegocioException.class,
+                () -> service("2026-10-09T17:00:00").cadastrar(aluno.getId(), dados));
+        semPersistencia();
     }
 
     @Test void deveRejeitarReservaQuandoAlunoEstiverSuspensoParaAData() {

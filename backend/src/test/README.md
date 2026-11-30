@@ -1,5 +1,25 @@
 # Testes com PostgreSQL isolado
 
+## Newman para usuários e perfil do aluno
+
+Com o backend rodando no perfil `curso-local` e conectado a um PostgreSQL
+descartável, execute na pasta `backend`:
+
+```powershell
+newman run src/test/postman/Usuario.postman_collection.json --folder Seguranca --ignore-redirects
+```
+
+A coleção usa `http://127.0.0.1:18080`. Para outra porta local, passe
+`--env-var "baseUrl=http://127.0.0.1:8080"`. A pasta `Administracao` usa
+uma sessão de ADMIN ativo com principal UUID e dados fictícios em um banco
+novo. A pasta `Aluno` usa uma sessão de ALUNO ativo com principal
+`AlunoAutenticado` e um `pontoId` válido. Ambas usam `sessionId` e
+`csrfToken` da sessão correspondente. O login padrão do Spring Security
+em `curso-local` não emite esses principais. Os testes MockMvc fornecem
+os principais esperados à cadeia real de segurança, com CSRF habilitado.
+
+## Suíte Maven
+
 Requisitos: Java 21, Docker disponível e acesso às imagens `postgres:15-alpine`
 e ao container auxiliar de limpeza do Testcontainers na primeira execução.
 As versões das duas dependências de teste são gerenciadas pelo Spring Boot.
@@ -79,3 +99,18 @@ local estiver pendente.
 
 Ao terminar, encerre a API com Ctrl+C e execute
 `docker stop maragobus-newman-calendario` para descartar o banco.
+
+## Snapshot acadêmico das reservas
+
+O histórico e o comprovante expõem `faculdadeId`, `faculdadeNome`, `cursoId`,
+`cursoNome`, `cursoOfertadoId`, `modalidadeEnsino` e `semestre` registrados na
+reserva. Cada valor ausente aparece como `null`. As novas colunas são
+anuláveis para preservar reservas legadas e a criação exige o snapshot completo.
+A listagem de passageiros também lê a faculdade da reserva. Quando informado,
+o filtro por faculdade compara somente o ID registrado no snapshot.
+
+O resumo do motorista inclui as reservas sem ID de faculdade em um grupo
+com `faculdadeId` e `faculdadeNome` nulos, com os totais por ponto de
+embarque. O grupo conta em `totalReservas`. `quantidadeFaculdades` conta
+somente os IDs de faculdade conhecidos. Reservas legadas permanecem com
+os dados gravados originalmente.

@@ -114,12 +114,18 @@ class ConsultaReservasMotoristaServiceTest {
         verifyNoInteractions(usuarios, reservas);
     }
 
-    @Test void naoDeveOmitirReservasSemFaculdadeDoTotalSilenciosamente() {
+    @Test void deveIncluirGrupoSemFaculdadeNoTotal() {
         disponivel();
         when(reservas.resumirPorFaculdadeEPonto(data, StatusReserva.CONFIRMADA)).thenReturn(List.of(
+                new ResumoReservasPorFaculdadePonto(UUID.randomUUID(), "Faculdade", UUID.randomUUID(), "Centro", 2L),
                 new ResumoReservasPorFaculdadePonto(null, null, UUID.randomUUID(), "Centro", 1L)));
-        assertThrows(RegraNegocioException.class, () -> service().consultarResumo(motorista.getId(), data));
-        verify(reservas).resumirPorFaculdadeEPonto(data, StatusReserva.CONFIRMADA); verifyNoMoreInteractions(reservas);
+        var resumo = service().consultarResumo(motorista.getId(), data);
+        assertEquals(3, resumo.totalReservas());
+        assertEquals(1, resumo.quantidadeFaculdades());
+        var desconhecida = resumo.faculdades().getLast();
+        assertNull(desconhecida.faculdadeId());
+        assertNull(desconhecida.faculdadeNome());
+        assertEquals(1, desconhecida.totalReservas());
     }
     @ParameterizedTest @CsvSource({"0,10,25,10", "1,10,25,10", "2,10,25,5", "3,10,25,0", "0,50,51,50", "0,,0,0", "0,,1,1"})
     void deveRetornarPassageirosPaginadosComMetadados(int pagina, Integer tamanho, int total, int quantidade) {
@@ -134,7 +140,6 @@ class ConsultaReservasMotoristaServiceTest {
         assertEquals(pageable.getPageSize(), resposta.getSize()); assertEquals(total, resposta.getTotalElements());
         assertEquals((int) Math.ceil((double) total / pageable.getPageSize()), resposta.getTotalPages());
         assertEquals((long) (pagina + 1) * pageable.getPageSize() < total, resposta.hasNext());
-        verify(reservas).contarReservasSemFaculdade(data, StatusReserva.CONFIRMADA);
         verify(reservas).consultarPassageirosConfirmados(data, StatusReserva.CONFIRMADA, null, null, pageable);
         verifyNoMoreInteractions(reservas);
         verify(usuarios).findById(motorista.getId()); verifyNoMoreInteractions(usuarios);
@@ -148,7 +153,6 @@ class ConsultaReservasMotoristaServiceTest {
         when(reservas.consultarPassageirosConfirmados(data, StatusReserva.CONFIRMADA, faculdade, ponto, pageable)).thenReturn(Page.empty(pageable));
         var resposta = service().consultarPassageirosConfirmados(motorista.getId(), data, faculdade, ponto, 0, null);
         assertTrue(resposta.isEmpty()); assertEquals(0, resposta.getTotalElements());
-        verify(reservas).contarReservasSemFaculdade(data, StatusReserva.CONFIRMADA);
         verify(reservas).consultarPassageirosConfirmados(data, StatusReserva.CONFIRMADA, faculdade, ponto, pageable);
         verifyNoMoreInteractions(reservas);
     }
@@ -190,10 +194,16 @@ class ConsultaReservasMotoristaServiceTest {
         assertTrue(service().consultarPassageirosConfirmados(motorista.getId(), utilizacao, null, null, 0, 10).isEmpty());
     }
 
-    @Test void deveRejeitarVinculoInconsistenteMesmoForaDaPaginaOuFiltros() {
-        disponivel(); when(reservas.contarReservasSemFaculdade(data, StatusReserva.CONFIRMADA)).thenReturn(1L);
-        assertThrows(RegraNegocioException.class, () -> service().consultarPassageirosConfirmados(
-                motorista.getId(), data, UUID.randomUUID(), UUID.randomUUID(), 20, 10));
-        verify(reservas).contarReservasSemFaculdade(data, StatusReserva.CONFIRMADA); verifyNoMoreInteractions(reservas);
+    @Test void deveListarPassageiroSemFaculdade() {
+        disponivel();
+        var pagina = PageRequest.of(0, 10);
+        var passageiro = new PassageiroConfirmadoResponse(UUID.randomUUID(), UUID.randomUUID(),
+                "Aluno", data, null, null, UUID.randomUUID(), "Centro");
+        when(reservas.consultarPassageirosConfirmados(data, StatusReserva.CONFIRMADA, null, null, pagina))
+                .thenReturn(new PageImpl<>(List.of(passageiro), pagina, 1));
+        assertEquals(List.of(passageiro), service().consultarPassageirosConfirmados(
+                motorista.getId(), data, null, null, 0, 10).getContent());
+        verify(reservas).consultarPassageirosConfirmados(data, StatusReserva.CONFIRMADA, null, null, pagina);
+        verifyNoMoreInteractions(reservas);
     }
 }

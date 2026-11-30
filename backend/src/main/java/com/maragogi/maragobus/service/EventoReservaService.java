@@ -165,6 +165,13 @@ public class EventoReservaService {
         );
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void registrarCancelamentoPorDesativacao(Reserva reserva, Usuario administrador, LocalDateTime agora) {
+        salvarEvento(reserva, TipoEventoReserva.CANCELAMENTO_POR_DESATIVACAO,
+                StatusReserva.CONFIRMADA, StatusReserva.CANCELADA_POR_DESATIVACAO,
+                administrador, "Reserva cancelada pela desativação do aluno.", agora);
+    }
+
     @Transactional(readOnly = true)
     public List<EventoReservaResponse> consultarPorReserva(
             @NotNull(message = "O solicitante é obrigatório.") UUID solicitanteId,

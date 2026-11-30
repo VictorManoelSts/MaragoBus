@@ -8,6 +8,7 @@ import com.maragogi.maragobus.dto.usuario.UsuarioResponse;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.entity.PerfilAluno;
 import com.maragogi.maragobus.enums.TipoUsuario;
+import com.maragogi.maragobus.exception.CpfInvalidoException;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.UsuarioRepository;
@@ -127,11 +128,7 @@ public class UsuarioService {
 
         String cpf = dados.cpf();
 
-        if (!ValidadorCpf.ehValido(cpf)) {
-            throw new RegraNegocioException(
-                    "O CPF informado é inválido."
-            );
-        }
+        validarCpf(cpf);
 
         if (usuarioRepository.existsByEmail(email)) {
             throw new RegraNegocioException(
@@ -151,8 +148,7 @@ public class UsuarioService {
 
         usuario.setNome(dados.nome().trim());
         usuario.setCpf(cpf);
-        usuario.setTelefone(dados.telefone());
-        usuario.setEndereco(dados.endereco().trim());
+        atualizarContato(usuario, dados.telefone(), dados.endereco());
         usuario.setFoto(dados.foto());
         usuario.setEmail(email);
 
@@ -165,7 +161,26 @@ public class UsuarioService {
 
         return usuario;
     }
-    private UsuarioResponse converterParaResponse(Usuario usuario) {
+    private void validarCpf(String cpf) {
+        if (!ValidadorCpf.ehValido(cpf)) {
+            throw new CpfInvalidoException();
+        }
+    }
+
+    void atualizarCpf(Usuario usuario, String cpf) {
+        validarCpf(cpf);
+        if (!usuario.getCpf().equals(cpf) && usuarioRepository.existsByCpf(cpf)) {
+            throw new RegraNegocioException("Já existe um usuário com este CPF.");
+        }
+        usuario.setCpf(cpf);
+    }
+
+    void atualizarContato(Usuario usuario, String telefone, String endereco) {
+        usuario.setTelefone(telefone);
+        usuario.setEndereco(endereco.trim());
+    }
+
+    UsuarioResponse converterParaResponse(Usuario usuario) {
         return new UsuarioResponse(
                 usuario.getId(),
                 usuario.getNome(),
@@ -205,8 +220,7 @@ public class UsuarioService {
         }
 
         usuario.setNome(dados.nome().trim());
-        usuario.setTelefone(dados.telefone());
-        usuario.setEndereco(dados.endereco().trim());
+        atualizarContato(usuario, dados.telefone(), dados.endereco());
         usuario.setFoto(dados.foto());
         usuario.setEmail(email);
 

@@ -4,6 +4,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
@@ -23,11 +24,17 @@ public class CorsConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, Environment environment,
             @Qualifier("corsConfigurationSource") CorsConfigurationSource corsConfigurationSource) throws Exception {
         return http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
-                .authorizeHttpRequests(requests -> requests.anyRequest().authenticated())
+                .authorizeHttpRequests(requests -> {
+                    if (environment.matchesProfiles("curso-local")) {
+                        requests.requestMatchers("/api/usuarios", "/api/usuarios/**").hasRole("ADMIN")
+                                .requestMatchers("/api/alunos/me/perfil").hasRole("ALUNO");
+                    }
+                    requests.anyRequest().authenticated();
+                })
                 .formLogin(withDefaults())
                 .httpBasic(withDefaults())
                 .build();

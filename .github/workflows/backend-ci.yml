@@ -1,0 +1,98 @@
+name: Backend CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-verify:
+    name: Backend Maven Verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/.mvn/wrapper/maven-wrapper.properties
+
+      - name: Verificar daemon Docker
+        id: docker
+        run: |
+          docker info --format 'Docker Server {{.ServerVersion}}' 2>&1 | tee "$RUNNER_TEMP/backend-docker.log"
+
+      - name: Compilar e testar backend
+        id: verify
+        env:
+          MAVEN_ARGS: '-B'
+        run: |
+          chmod +x mvnw
+          echo 'Comando: ./mvnw clean verify'
+          ./mvnw clean verify 2>&1 | tee "$RUNNER_TEMP/backend-maven.log"
+
+      - name: Registrar resultado
+        working-directory: .
+        if: ${{ always() }}
+        env:
+          DOCKER_OUTCOME: ${{ steps.docker.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          log="$RUNNER_TEMP/backend-maven.log"
+          if [[ "$JOB_STATUS" == cancelled ]]; then
+            diagnosis='Execução cancelada.'
+          elif [[ "$DOCKER_OUTCOME" == failure ]]; then
+            diagnosis='Falha de infraestrutura: daemon Docker indisponível.'
+          elif [[ "$VERIFY_OUTCOME" == skipped ]]; then
+            diagnosis='Falha na preparação do runner. Consulte as etapas de checkout e configuração do Java.'
+          elif [[ "$VERIFY_OUTCOME" == success ]]; then
+            diagnosis='Build e testes concluídos com sucesso.'
+          elif [[ -f "$log" ]] && grep -Eq 'Could not find a valid Docker environment|Retry count exceeded while pulling image|Could not transfer artifact|Could not resolve host' "$log"; then
+            diagnosis='Falha de infraestrutura indicada no log do Maven (Docker, imagem ou rede).'
+          elif [[ -f "$log" ]] && grep -Eq 'COMPILATION ERROR|There are test failures' "$log"; then
+            diagnosis='Falha de compilação ou teste. Consulte o log Maven e os relatórios Surefire.'
+          else
+            diagnosis='Falha no Maven ou na preparação do Wrapper. Consulte o log para identificar a causa.'
+          fi
+
+          {
+            printf '### Backend Maven Verify\n\n'
+            printf -- '- Branch: `%s`\n' "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+            printf -- '- Ref testada: `%s`\n' "$GITHUB_REF"
+            printf -- '- SHA testado: `%s`\n' "$GITHUB_SHA"
+            printf -- '- Comando previsto: `./mvnw clean verify`\n'
+            printf -- '- Resultado: `%s` (Maven: `%s`)\n' "$JOB_STATUS" "$VERIFY_OUTCOME"
+            printf -- '- Diagnóstico: %s\n' "$diagnosis"
+          } | tee "$RUNNER_TEMP/backend-result.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar relatórios e logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: |
+            backend/target/surefire-reports/
+            ${{ runner.temp }}/backend-docker.log
+            ${{ runner.temp }}/backend-maven.log
+            ${{ runner.temp }}/backend-result.md
