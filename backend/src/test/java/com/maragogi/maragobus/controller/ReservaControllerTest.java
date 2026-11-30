@@ -149,6 +149,32 @@ class ReservaControllerTest {
         verify(eventos, times(1)).registrarCancelamentoPeloAluno(eq(confirmada), eq(aluno), isNull(), any());
     }
 
+
+    @Test
+    void cancelamentoRefleteNoPainelEApareceNoHistoricoComDataHora() throws Exception {
+        Reserva confirmada = reserva(aluno);
+        when(reservas.findLockedById(ID)).thenReturn(Optional.of(confirmada));
+        horario("2026-10-12T15:59:59");
+
+        cancelar("ALUNO").andExpect(status().isOk())
+                .andExpect(jsonPath("$.statusReserva").value("CANCELADA_PELO_ALUNO"))
+                .andExpect(jsonPath("$.dataHoraCancelamento").value("2026-10-12T15:59:59"));
+
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(eq(ALUNO), any(), eq(StatusReserva.CONFIRMADA)))
+                .thenReturn(Optional.empty());
+        mvc.perform(get(ROTA + "/atual").with(identidade(ALUNO, "ALUNO")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reservaAtual").doesNotExist())
+                .andExpect(jsonPath("$.proximaReserva").doesNotExist());
+
+        when(reservas.findByAlunoId(eq(ALUNO), any(Pageable.class))).thenAnswer(invocacao ->
+                new PageImpl<>(List.of(confirmada), invocacao.getArgument(1), 1));
+        mvc.perform(get(ROTA + "/historico").param("page", "0").param("size", "10")
+                        .with(identidade(ALUNO, "ALUNO")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].statusReserva").value("CANCELADA_PELO_ALUNO"))
+                .andExpect(jsonPath("$.content[0].dataHoraCancelamento").value("2026-10-12T15:59:59"));
+    }
     @ParameterizedTest
     @ValueSource(strings = {"2026-10-09T16:59:59", "2026-10-12T11:00:00"})
     void recusaCriacaoForaDaJanela(String agora) throws Exception {
