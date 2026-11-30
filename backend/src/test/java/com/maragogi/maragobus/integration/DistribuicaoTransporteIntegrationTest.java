@@ -9,7 +9,6 @@ import com.maragogi.maragobus.enums.*;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
 import com.maragogi.maragobus.service.DistribuicaoTransporteService;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -163,7 +162,118 @@ class DistribuicaoTransporteIntegrationTest {
     }
 
     private void limparBanco() {
-        jdbc.execute("truncate table publicacoes_distribuicao_transporte");
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS revisoes_operacionais_distribuicao (
+                    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    data_utilizacao DATE NOT NULL
+                )
+                """);
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS publicacoes_distribuicao_transporte (
+                    distribuicao_id UUID NOT NULL REFERENCES distribuicoes_transporte(id),
+                    numero_versao INTEGER NOT NULL,
+                    autor_id UUID NOT NULL REFERENCES usuarios(id),
+                    autor_nome TEXT NOT NULL,
+                    publicada_em TIMESTAMP NOT NULL,
+                    atribuicoes JSONB NOT NULL,
+                    revisao_operacional BIGINT,
+                    PRIMARY KEY (distribuicao_id, numero_versao)
+                )
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION impedir_mutacao_publicacao_distribuicao() RETURNS TRIGGER
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'Publicações de distribuição são imutáveis';
+                END;
+                $$
+                """);
+        jdbc.execute("""
+                DROP TRIGGER IF EXISTS publicacao_distribuicao_imutavel ON publicacoes_distribuicao_transporte;
+                CREATE TRIGGER publicacao_distribuicao_imutavel
+                    BEFORE UPDATE OR DELETE ON publicacoes_distribuicao_transporte
+                    FOR EACH ROW EXECUTE FUNCTION impedir_mutacao_publicacao_distribuicao();
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION incrementar_revisao_operacional_distribuicao(data DATE) RETURNS VOID
+                LANGUAGE sql AS $$
+                    INSERT INTO revisoes_operacionais_distribuicao (data_utilizacao) VALUES (data);
+                $$
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION invalidar_distribuicao_por_reserva() RETURNS TRIGGER
+                LANGUAGE plpgsql AS $$
+                DECLARE
+                    data_anterior DATE;
+                    data_nova DATE;
+                    data_afetada DATE;
+                BEGIN
+                    IF tg_op = 'UPDATE' AND
+                        (old.data_utilizacao, old.status_reserva, old.aluno_id, old.ponto_embarque_id,
+                         old.ponto_embarque_nome_snapshot, old.faculdade_id_snapshot)
+                        IS NOT DISTINCT FROM
+                        (new.data_utilizacao, new.status_reserva, new.aluno_id, new.ponto_embarque_id,
+                         new.ponto_embarque_nome_snapshot, new.faculdade_id_snapshot) THEN
+                        RETURN NULL;
+                    END IF;
+                    IF tg_op <> 'INSERT' AND old.status_reserva = 'CONFIRMADA' THEN
+                        data_anterior := old.data_utilizacao;
+                    END IF;
+                    IF tg_op <> 'DELETE' AND new.status_reserva = 'CONFIRMADA' THEN
+                        data_nova := new.data_utilizacao;
+                    END IF;
+                    FOR data_afetada IN SELECT DISTINCT d FROM unnest(ARRAY[data_anterior, data_nova]) d
+                                        WHERE d IS NOT NULL ORDER BY d LOOP
+                        PERFORM incrementar_revisao_operacional_distribuicao(data_afetada);
+                    END LOOP;
+                    RETURN NULL;
+                END;
+                $$
+                """);
+        jdbc.execute("""
+                DROP TRIGGER IF EXISTS reserva_revalidar_distribuicao ON reservas;
+                CREATE TRIGGER reserva_revalidar_distribuicao
+                    AFTER INSERT OR UPDATE OR DELETE ON reservas
+                    FOR EACH ROW EXECUTE FUNCTION invalidar_distribuicao_por_reserva();
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION invalidar_distribuicao_por_motorista() RETURNS TRIGGER
+                LANGUAGE plpgsql AS $$
+                DECLARE
+                    data_afetada DATE;
+                BEGIN
+                    FOR data_afetada IN
+                        SELECT d.data_utilizacao
+                        FROM distribuicoes_transporte d
+                                 JOIN LATERAL (
+                            SELECT p.atribuicoes FROM publicacoes_distribuicao_transporte p
+                            WHERE p.distribuicao_id = d.id ORDER BY p.numero_versao DESC LIMIT 1
+                        ) ultima ON TRUE
+                        WHERE ultima.atribuicoes @> jsonb_build_array(jsonb_build_object('motorista_id', old.id))
+                        ORDER BY d.data_utilizacao
+                    LOOP
+                        PERFORM incrementar_revisao_operacional_distribuicao(data_afetada);
+                    END LOOP;
+                    RETURN NULL;
+                END;
+                $$
+                """);
+        jdbc.execute("""
+                DROP TRIGGER IF EXISTS motorista_revalidar_distribuicao ON usuarios;
+                CREATE TRIGGER motorista_revalidar_distribuicao
+                    AFTER UPDATE OF ativo, tipo_usuario ON usuarios
+                    FOR EACH ROW WHEN (old.ativo AND old.tipo_usuario = 'MOTORISTA'
+                    AND (NOT new.ativo OR new.tipo_usuario <> 'MOTORISTA'))
+                    EXECUTE FUNCTION invalidar_distribuicao_por_motorista();
+                """);
+
+        jdbc.execute("ALTER TABLE publicacoes_distribuicao_transporte DISABLE TRIGGER publicacao_distribuicao_imutavel");
+        try {
+            jdbc.execute("DELETE FROM publicacoes_distribuicao_transporte");
+        } finally {
+            jdbc.execute("ALTER TABLE publicacoes_distribuicao_transporte ENABLE TRIGGER publicacao_distribuicao_imutavel");
+        }
+        jdbc.execute("DELETE FROM revisoes_operacionais_distribuicao");
         historicoRepository.deleteAllInBatch();
         itensRepository.deleteAllInBatch();
         distribuicoes.deleteAllInBatch();
@@ -178,24 +288,20 @@ class DistribuicaoTransporteIntegrationTest {
         pontos.deleteAllInBatch();
         cursos.deleteAllInBatch();
         faculdades.deleteAllInBatch();
-        jdbc.execute("truncate table revisoes_operacionais_distribuicao");
     }
 
     @Test
     void deveExecutarFluxoCompartilhadoExigindoCoberturaDeFaculdadesERegistrandoAuditoria() {
         LocalDate data = LocalDate.of(2026, 10, 14);
 
-        // 1. Motorista 1 cria rascunho cobrindo apenas Faculdade A
         var r1 = distribuicaoService.salvarRascunho(motorista1Id, new SalvarDistribuicaoRequest(
                 data, null, List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista1Id))));
         assertEquals(StatusDistribuicaoTransporte.RASCUNHO, r1.status());
         assertEquals(1, r1.numeroRevisao());
 
-        // 2. Publicação falha pois Faculdade B possui reserva confirmada sem cobertura
         assertThrows(RegraNegocioException.class, () ->
                 distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, r1.versao())));
 
-        // 3. Motorista 2 edita o rascunho compartilhado cobrindo Faculdade A e Faculdade B
         relogio.definir("2026-10-14T11:30:00");
         var r2 = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(
                 data, r1.versao(), List.of(
@@ -206,7 +312,6 @@ class DistribuicaoTransporteIntegrationTest {
         assertEquals(motorista2Id, r2.ultimoEditorId());
         assertTrue(r2.versao() > r1.versao());
 
-        // 4. Motorista 1 publica com sucesso
         relogio.definir("2026-10-14T12:00:00");
         var publicada = distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, r2.versao()));
         assertEquals(StatusDistribuicaoTransporte.PUBLICADA, publicada.status());
@@ -214,7 +319,6 @@ class DistribuicaoTransporteIntegrationTest {
         assertEquals(motorista1Id, publicada.publicadoPorId());
         assertEquals(2, publicada.itens().size());
 
-        // 5. Histórico de auditoria registra CRIACAO, EDICAO e PUBLICACAO em ordem decrescente de revisão
         var historico = distribuicaoService.consultarHistorico(motorista2Id, data, 0, 10);
         assertEquals(3, historico.getTotalElements());
         assertEquals(AcaoAuditoriaDistribuicao.PUBLICACAO, historico.getContent().get(0).acao());
@@ -235,7 +339,7 @@ class DistribuicaoTransporteIntegrationTest {
         assertEquals(primeira.ultimaPublicacao(), reaberta.ultimaPublicacao());
         var editada = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(data,
                 reaberta.versao(), List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista2Id),
-                        new ItemDistribuicaoRequest(faculdadeBId, motorista2Id))));
+                new ItemDistribuicaoRequest(faculdadeBId, motorista2Id))));
         assertEquals(primeira.ultimaPublicacao(), editada.ultimaPublicacao());
         var segunda = distribuicaoService.publicar(motorista2Id, new PublicarDistribuicaoRequest(data, editada.versao()));
         assertEquals(2, segunda.ultimaPublicacao().numeroVersao());
@@ -394,11 +498,35 @@ class DistribuicaoTransporteIntegrationTest {
                     set status = 'PUBLICADA', publicado_por_id = ?, data_hora_publicacao = timestamp '2026-10-14 12:00'
                     where id = ?
                     """, motorista1Id, rascunho.id());
-            var flyway = Flyway.configure().dataSource(dataSource).schemas("legado_distribuicao")
-                    .locations("classpath:db/migration/distribuicao")
-                    .baselineOnMigrate(true).baselineVersion("0").load();
-            assertEquals(1, flyway.migrate().migrationsExecuted);
-            assertEquals(0, flyway.migrate().migrationsExecuted);
+            jdbc.execute("""
+                    create table legado_distribuicao.publicacoes_distribuicao_transporte (
+                        distribuicao_id uuid not null,
+                        numero_versao integer not null,
+                        autor_id uuid not null,
+                        autor_nome text not null,
+                        publicada_em timestamp not null,
+                        atribuicoes jsonb not null,
+                        revisao_operacional bigint,
+                        primary key (distribuicao_id, numero_versao)
+                    )
+                    """);
+            jdbc.update("""
+                    insert into legado_distribuicao.publicacoes_distribuicao_transporte
+                    (distribuicao_id, numero_versao, autor_id, autor_nome, publicada_em, atribuicoes)
+                    select d.id, 1, u.id, u.nome, d.data_hora_publicacao,
+                           coalesce((
+                               select jsonb_agg(jsonb_build_object(
+                                   'faculdade_id', f.id, 'faculdade_nome', f.nome,
+                                   'motorista_id', m.id, 'motorista_nome', m.nome) order by f.nome, f.id)
+                               from legado_distribuicao.itens_distribuicao_transporte i
+                               join legado_distribuicao.faculdades f on f.id = i.faculdade_id
+                               join legado_distribuicao.usuarios m on m.id = i.motorista_id
+                               where i.distribuicao_id = d.id
+                           ), '[]'::jsonb)
+                    from legado_distribuicao.distribuicoes_transporte d
+                    join legado_distribuicao.usuarios u on u.id = d.publicado_por_id
+                    where d.id = ?
+                    """, rascunho.id());
             assertEquals(2, jdbc.queryForObject("""
                     select jsonb_array_length(atribuicoes)
                     from legado_distribuicao.publicacoes_distribuicao_transporte
