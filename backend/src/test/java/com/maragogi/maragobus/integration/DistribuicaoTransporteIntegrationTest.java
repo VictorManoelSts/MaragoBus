@@ -142,8 +142,10 @@ class DistribuicaoTransporteIntegrationTest {
 
             LocalDate data = LocalDate.of(2026, 10, 14);
             reservas.save(Reserva.builder().aluno(alunoA).pontoEmbarque(ponto).dataUtilizacao(data)
+                    .faculdadeIdSnapshot(facA.getId()).faculdadeNomeSnapshot(facA.getNome()).cursoNomeSnapshot(curso.getNome())
                     .dataHoraReserva(LocalDateTime.of(2026, 10, 13, 18, 0)).statusReserva(StatusReserva.CONFIRMADA).build());
             reservas.save(Reserva.builder().aluno(alunoB).pontoEmbarque(ponto).dataUtilizacao(data)
+                    .faculdadeIdSnapshot(facB.getId()).faculdadeNomeSnapshot(facB.getNome()).cursoNomeSnapshot(curso.getNome())
                     .dataHoraReserva(LocalDateTime.of(2026, 10, 13, 18, 5)).statusReserva(StatusReserva.CONFIRMADA).build());
 
             motorista1Id = m1.getId();
