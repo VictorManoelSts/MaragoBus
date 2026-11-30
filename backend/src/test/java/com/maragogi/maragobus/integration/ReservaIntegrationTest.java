@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.integration;
 
+import com.maragogi.maragobus.dto.perfilaluno.AtualizacaoPerfilAlunoRequest;
 import com.maragogi.maragobus.dto.reserva.CriacaoReservaRequest;
 import com.maragogi.maragobus.dto.reserva.AtualizacaoPontoEmbarqueReservaRequest;
 import com.maragogi.maragobus.dto.faculdade.AtualizacaoFaculdadeRequest;
@@ -10,6 +11,7 @@ import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
 import com.maragogi.maragobus.service.ReservaService;
 import com.maragogi.maragobus.service.FaculdadeService;
+import com.maragogi.maragobus.service.PerfilAlunoService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -59,6 +61,7 @@ class ReservaIntegrationTest {
     @Autowired RelogioControlado relogio;
     @Autowired ReservaService service;
     @Autowired FaculdadeService faculdadeService;
+    @Autowired PerfilAlunoService perfilAlunoService;
     @Autowired com.maragogi.maragobus.service.ConsultaReservasMotoristaService consultaMotorista;
     @Autowired UsuarioRepository usuarios;
     @Autowired PerfilAlunoRepository perfis;
@@ -647,16 +650,17 @@ class ReservaIntegrationTest {
         UUID ofertaOriginal = transacao.execute(status -> perfis.findByUsuarioId(alunoId).orElseThrow().getCursoOfertado().getId());
         UUID cursoOriginal = cursos.findAll().getFirst().getId();
         reservaParaResumo(alunoParaResumo(ofertaOriginal, 7), pontoId, sexta, StatusReserva.CONFIRMADA);
-        UUID faculdadeAtual = transacao.execute(status -> {
-            var perfil = perfis.findByUsuarioId(alunoId).orElseThrow();
+        var atualizacao = transacao.execute(status -> {
             var faculdade = faculdades.save(Faculdade.builder().nome("Outra Faculdade").build());
             var curso = cursos.save(Curso.builder().nome("Engenharia").build());
             var oferta = ofertas.save(CursoOfertado.builder().curso(curso)
                     .faculdade(faculdade).modalidadeEnsino(ModalidadeEnsino.EAD).build());
-            perfil.setCursoOfertado(oferta);
-            perfil.setSemestreAtual(5);
-            return faculdade.getId();
+            var novoPonto = pontos.save(PontoEmbarque.builder().nome("Outro ponto").build());
+            return new AtualizacaoPerfilAlunoRequest(oferta.getId(), 5, novoPonto.getId());
         });
+        UUID faculdadeAtual = perfilAlunoService.atualizarDados(alunoId, atualizacao).faculdadeId();
+        assertEquals(atualizacao.pontoEmbarquePadraoId(), perfilAlunoService.buscarPorUsuarioId(alunoId)
+                .pontoEmbarquePadraoId());
 
         var comprovante = service.consultarPainel(alunoId).reservaAtual();
         assertEquals(legada, comprovante.id());
@@ -676,6 +680,8 @@ class ReservaIntegrationTest {
         assertEquals(ofertaOriginal, historico.getFirst().cursoOfertadoId());
         assertEquals(ModalidadeEnsino.PRESENCIAL, historico.getFirst().modalidadeEnsino());
         assertEquals(2, historico.getFirst().semestre());
+        assertEquals(pontoId, historico.getFirst().pontoEmbarqueId());
+        assertEquals("Centro", historico.getFirst().pontoEmbarqueNome());
 
         var resumo = consultaMotorista.consultarResumo(motorista, sexta);
         assertEquals(2, resumo.totalReservas());
@@ -702,6 +708,35 @@ class ReservaIntegrationTest {
         assertTrue(consultaMotorista.consultarPassageirosConfirmados(motorista, data, faculdadeAtual, null, 0, 1).isEmpty());
         assertNull(reservas.findById(legada).orElseThrow().getFaculdadeIdSnapshot());
         assertEquals(faculdadeOriginal, reservas.findById(nova.id()).orElseThrow().getFaculdadeIdSnapshot());
+
+        relogio.definir("2026-10-12T17:00:00");
+        assertEquals(nova, service.consultarPainel(alunoId).reservaAtual());
+    }
+
+    @Test void devePreservarSnapshotsAcademicosAoAtualizarReservaPeloJpa() {
+        var criada = service.cadastrar(alunoId, new CriacaoReservaRequest(data));
+        transacao.executeWithoutResult(status -> {
+            var reserva = reservas.findById(criada.id()).orElseThrow();
+            reserva.setFaculdadeIdSnapshot(UUID.randomUUID());
+            reserva.setFaculdadeNomeSnapshot("Outra Faculdade");
+            reserva.setCursoIdSnapshot(UUID.randomUUID());
+            reserva.setCursoNomeSnapshot("Engenharia");
+            reserva.setCursoOfertadoIdSnapshot(UUID.randomUUID());
+            reserva.setModalidadeEnsinoSnapshot(ModalidadeEnsino.EAD);
+            reserva.setSemestreSnapshot(5);
+            reserva.setDataHoraReserva(reserva.getDataHoraReserva().minusMinutes(1));
+        });
+
+        var lida = service.consultarHistorico(alunoId, 0, 10).getContent().getFirst();
+        assertEquals(criada.dataHoraReserva().minusMinutes(1), lida.dataHoraReserva());
+        assertAll(
+                () -> assertEquals(criada.faculdadeId(), lida.faculdadeId()),
+                () -> assertEquals(criada.faculdadeNome(), lida.faculdadeNome()),
+                () -> assertEquals(criada.cursoId(), lida.cursoId()),
+                () -> assertEquals(criada.cursoNome(), lida.cursoNome()),
+                () -> assertEquals(criada.cursoOfertadoId(), lida.cursoOfertadoId()),
+                () -> assertEquals(criada.modalidadeEnsino(), lida.modalidadeEnsino()),
+                () -> assertEquals(criada.semestre(), lida.semestre()));
     }
 
     @Test void deveRetornarResumoVazioParaDataSemConfirmadas() {

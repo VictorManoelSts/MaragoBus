@@ -115,6 +115,12 @@ class MotoristaReservasControllerMockMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].alunoNome").value("Ana Silva"))
                 .andExpect(jsonPath("$.content[0].faculdadeNome").value("Faculdade Alfa"))
+                .andExpect(jsonPath("$.content[0].length()").value(8))
+                .andExpect(jsonPath("$.content[0].cpf").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.content[0].email").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.content[0].telefone").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.content[0].endereco").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.content[0].senha").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.page.number").value(1))
                 .andExpect(jsonPath("$.page.size").value(5))
                 .andExpect(jsonPath("$.page.totalElements").value(6));
