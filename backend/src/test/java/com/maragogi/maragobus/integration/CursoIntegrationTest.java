@@ -44,7 +44,7 @@ class CursoIntegrationTest {
     @BeforeEach
     @AfterEach
     void limparBanco() {
-        jdbc.execute("DELETE FROM perfil_aluno WHERE curso_ofertado_id IN (SELECT id FROM cursos_ofertados)");
+        jdbc.execute("DELETE FROM perfis_aluno WHERE curso_ofertado_id IN (SELECT id FROM cursos_ofertados)");
         jdbc.execute("DELETE FROM cursos_ofertados");
         jdbc.execute("DELETE FROM cursos");
         jdbc.execute("DELETE FROM faculdades");

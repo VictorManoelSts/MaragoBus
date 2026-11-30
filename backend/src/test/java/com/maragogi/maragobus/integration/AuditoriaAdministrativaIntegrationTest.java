@@ -71,7 +71,7 @@ class AuditoriaAdministrativaIntegrationTest {
 
     private void limpar() {
         jdbc.execute("truncate table eventos_auditoria_administrativa");
-        jdbc.execute("DELETE FROM perfil_aluno WHERE curso_ofertado_id IN (SELECT id FROM cursos_ofertados)");
+        jdbc.execute("DELETE FROM perfis_aluno WHERE curso_ofertado_id IN (SELECT id FROM cursos_ofertados)");
         jdbc.execute("DELETE FROM cursos_ofertados");
         cursoRepository.deleteAllInBatch();
     }
