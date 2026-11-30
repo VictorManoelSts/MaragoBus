@@ -1,10 +1,14 @@
 package com.maragogi.maragobus.controller;
 
 import com.maragogi.maragobus.domain.reserva.RegrasTemporaisReserva;
+import com.maragogi.maragobus.entity.Curso;
+import com.maragogi.maragobus.entity.CursoOfertado;
+import com.maragogi.maragobus.entity.Faculdade;
 import com.maragogi.maragobus.entity.PerfilAluno;
 import com.maragogi.maragobus.entity.PontoEmbarque;
 import com.maragogi.maragobus.entity.Reserva;
 import com.maragogi.maragobus.entity.Usuario;
+import com.maragogi.maragobus.enums.ModalidadeEnsino;
 import com.maragogi.maragobus.enums.StatusReserva;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.repository.*;
@@ -36,6 +40,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -82,7 +87,11 @@ class ReservaControllerTest {
         horario("2026-10-12T10:59:59");
         when(usuarios.findById(ALUNO)).thenReturn(Optional.of(aluno));
         when(usuarios.findByIdParaCriarReserva(ALUNO)).thenReturn(Optional.of(aluno));
-        when(perfis.findByUsuarioId(ALUNO)).thenReturn(Optional.of(PerfilAluno.builder().build()));
+        var faculdade = Faculdade.builder().id(UUID.randomUUID()).nome("Faculdade").build();
+        var curso = Curso.builder().id(UUID.randomUUID()).nome("Direito").build();
+        var oferta = CursoOfertado.builder().id(UUID.randomUUID()).faculdade(faculdade).curso(curso)
+                .modalidadeEnsino(ModalidadeEnsino.PRESENCIAL).build();
+        when(perfis.findByUsuarioId(ALUNO)).thenReturn(Optional.of(PerfilAluno.builder().cursoOfertado(oferta).semestreAtual(2).build()));
         when(pontos.findById(PONTO)).thenReturn(Optional.of(ponto));
         when(reservas.saveAndFlush(any(Reserva.class))).thenAnswer(invocacao -> {
             Reserva salva = invocacao.getArgument(0);
@@ -107,7 +116,9 @@ class ReservaControllerTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.proximaReserva.statusReserva").value("CONFIRMADA"));
         horario("2026-10-12T10:00:00");
         mvc.perform(get(ROTA + "/atual").with(identidade(ALUNO, "ALUNO")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.reservaAtual.id").value(ID.toString()));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reservaAtual.id").value(ID.toString()))
+                .andExpect(jsonPath("$.reservaAtual.faculdadeNome").value("Faculdade"))
+                .andExpect(jsonPath("$.reservaAtual.cursoNome").value("Direito"));
     }
 
     @Test
@@ -117,6 +128,9 @@ class ReservaControllerTest {
         mvc.perform(get(ROTA + "/historico").param("page", "1").param("size", "1")
                         .param("alunoId", UUID.randomUUID().toString()).with(identidade(ALUNO, "ALUNO")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(ID.toString()))
+                .andExpect(jsonPath("$.content[0].faculdadeId").value(nullValue()))
+                .andExpect(jsonPath("$.content[0].faculdadeNome").value(nullValue()))
+                .andExpect(jsonPath("$.content[0].cursoNome").value(nullValue()))
                 .andExpect(jsonPath("$.page.number").value(1)).andExpect(jsonPath("$.page.totalElements").value(3));
     }
 

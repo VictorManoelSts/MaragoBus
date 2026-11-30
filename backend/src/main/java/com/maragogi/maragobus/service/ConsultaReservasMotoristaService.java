@@ -44,9 +44,6 @@ public class ConsultaReservasMotoristaService {
         // A projeção já está ordenada no banco. Apenas os grupos agregados são materializados.
         var grupos = new LinkedHashMap<UUID, List<ResumoReservasPorFaculdadePonto>>();
         for (var linha : reservaRepository.resumirPorFaculdadeEPonto(dataUtilizacao, StatusReserva.CONFIRMADA)) {
-            if (linha.faculdadeId() == null) {
-                throw new RegraNegocioException("Inconsistência: reserva confirmada sem vínculo acadêmico com faculdade.");
-            }
             grupos.computeIfAbsent(linha.faculdadeId(), id -> new ArrayList<>()).add(linha);
         }
         var faculdades = grupos.values().stream().map(linhas -> {
@@ -57,7 +54,8 @@ public class ConsultaReservasMotoristaService {
             return new ResumoFaculdadeResponse(primeira.faculdadeId(), primeira.faculdadeNome(), total, pontos);
         }).toList();
         long total = faculdades.stream().mapToLong(ResumoFaculdadeResponse::totalReservas).sum();
-        return new ResumoReservasMotoristaResponse(dataUtilizacao, total, faculdades.size(), faculdades);
+        int quantidadeFaculdades = grupos.size() - (grupos.containsKey(null) ? 1 : 0);
+        return new ResumoReservasMotoristaResponse(dataUtilizacao, total, quantidadeFaculdades, faculdades);
     }
     /** Página começa em zero; tamanho nulo utiliza dez. Os filtros nulos consideram todos os grupos. */
     @Transactional(readOnly = true)
@@ -81,10 +79,6 @@ public class ConsultaReservasMotoristaService {
         }
         if (!regrasTemporais.ehDiaTransporte(dataUtilizacao)) {
             throw new RegraNegocioException("A data de utilização deve ser um dia de transporte.");
-        }
-        // Verifica toda a data, inclusive fora da página/filtros, para manter a política do resumo.
-        if (reservaRepository.contarReservasSemFaculdade(dataUtilizacao, StatusReserva.CONFIRMADA) > 0) {
-            throw new RegraNegocioException("Inconsistência: reserva confirmada sem vínculo acadêmico com faculdade.");
         }
         return reservaRepository.consultarPassageirosConfirmados(dataUtilizacao, StatusReserva.CONFIRMADA,
                 faculdadeId, pontoEmbarqueId, PageRequest.of(pagina, limite));

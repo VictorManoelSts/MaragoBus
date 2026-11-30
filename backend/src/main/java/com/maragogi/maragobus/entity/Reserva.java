@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.entity;
 
+import com.maragogi.maragobus.enums.ModalidadeEnsino;
 import com.maragogi.maragobus.enums.StatusReserva;
 import jakarta.persistence.*;
 import lombok.*;
@@ -45,12 +46,25 @@ public class Reserva {
     @Column(name = "ponto_embarque_nome_snapshot", length = 150)
     private String pontoEmbarqueNomeSnapshot;
 
-    @Column(name = "faculdade_id_snapshot")
+    @Column(name = "faculdade_id_snapshot", updatable = false)
     private UUID faculdadeIdSnapshot;
 
-    @Column(name = "faculdade_nome_snapshot", length = 150)
+    @Column(name = "faculdade_nome_snapshot", updatable = false, length = 150)
     private String faculdadeNomeSnapshot;
 
-    @Column(name = "curso_nome_snapshot", length = 150)
+    @Column(name = "curso_nome_snapshot", updatable = false, length = 150)
     private String cursoNomeSnapshot;
+
+    @Column(name = "curso_id_snapshot", updatable = false)
+    private UUID cursoIdSnapshot;
+
+    @Column(name = "curso_ofertado_id_snapshot", updatable = false)
+    private UUID cursoOfertadoIdSnapshot;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "modalidade_ensino_snapshot", updatable = false, length = 20)
+    private ModalidadeEnsino modalidadeEnsinoSnapshot;
+
+    @Column(name = "semestre_snapshot", updatable = false)
+    private Integer semestreSnapshot;
 }

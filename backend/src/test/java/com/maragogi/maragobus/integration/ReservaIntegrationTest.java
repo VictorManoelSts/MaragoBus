@@ -565,11 +565,18 @@ class ReservaIntegrationTest {
         });
     }
 
-    private void reservaParaResumo(UUID aluno, UUID embarque, LocalDate utilizacao, StatusReserva estado) {
-        transacao.executeWithoutResult(status -> reservas.save(Reserva.builder()
-                .aluno(usuarios.findById(aluno).orElseThrow()).pontoEmbarque(pontos.findById(embarque).orElseThrow())
-                .dataUtilizacao(utilizacao).dataHoraReserva(utilizacao.minusDays(1).atTime(17, 0))
-                .statusReserva(estado).dataHoraCancelamento(estado == StatusReserva.CONFIRMADA ? null : utilizacao.atTime(9, 0)).build()));
+    private UUID reservaParaResumo(UUID aluno, UUID embarque, LocalDate utilizacao, StatusReserva estado) {
+        return transacao.execute(status -> {
+            var oferta = perfis.findByUsuarioId(aluno).orElseThrow().getCursoOfertado();
+            var faculdade = oferta.getFaculdade();
+            return reservas.save(Reserva.builder()
+                    .aluno(usuarios.findById(aluno).orElseThrow()).pontoEmbarque(pontos.findById(embarque).orElseThrow())
+                    .faculdadeIdSnapshot(faculdade.getId()).faculdadeNomeSnapshot(faculdade.getNome())
+                    .cursoNomeSnapshot(oferta.getCurso().getNome())
+                    .dataUtilizacao(utilizacao).dataHoraReserva(utilizacao.minusDays(1).atTime(17, 0))
+                    .statusReserva(estado).dataHoraCancelamento(estado == StatusReserva.CONFIRMADA ? null : utilizacao.atTime(9, 0))
+                    .build()).getId();
+        });
     }
 
     @Test void deveAgregarResumoNoBancoComVinculosInativosSemNMaisUmOuAlteracoes() {
@@ -631,25 +638,70 @@ class ReservaIntegrationTest {
         assertEquals(pontoId, futuro.faculdades().getFirst().pontosEmbarque().getFirst().pontoEmbarqueId());
     }
 
-    @Test void deveRefletirFaculdadeAtualDoPerfilSemAlterarReservaHistorica() {
+    @Test void devePreservarAusenciaDeSnapshotEHistoricoAposMudancaDeVinculo() {
         UUID motorista = motoristaParaResumo();
-        UUID reserva = persistirReservaParaPainel(data.minusDays(3), StatusReserva.CONFIRMADA);
-        var antes = consultaMotorista.consultarResumo(motorista, data.minusDays(3));
-        UUID novaFaculdade = transacao.execute(status -> {
+        LocalDate sexta = data.minusDays(3);
+        UUID legada = persistirReservaParaPainel(sexta, StatusReserva.CONFIRMADA);
+        var nova = service.cadastrar(alunoId, new CriacaoReservaRequest(data));
+        UUID faculdadeOriginal = faculdades.findByNome("Faculdade").orElseThrow().getId();
+        UUID ofertaOriginal = transacao.execute(status -> perfis.findByUsuarioId(alunoId).orElseThrow().getCursoOfertado().getId());
+        UUID cursoOriginal = cursos.findAll().getFirst().getId();
+        reservaParaResumo(alunoParaResumo(ofertaOriginal, 7), pontoId, sexta, StatusReserva.CONFIRMADA);
+        UUID faculdadeAtual = transacao.execute(status -> {
             var perfil = perfis.findByUsuarioId(alunoId).orElseThrow();
             var faculdade = faculdades.save(Faculdade.builder().nome("Outra Faculdade").build());
-            var oferta = ofertas.save(CursoOfertado.builder().curso(perfil.getCursoOfertado().getCurso())
-                    .faculdade(faculdade).modalidadeEnsino(ModalidadeEnsino.PRESENCIAL).build());
-            perfil.setCursoOfertado(oferta); return faculdade.getId();
+            var curso = cursos.save(Curso.builder().nome("Engenharia").build());
+            var oferta = ofertas.save(CursoOfertado.builder().curso(curso)
+                    .faculdade(faculdade).modalidadeEnsino(ModalidadeEnsino.EAD).build());
+            perfil.setCursoOfertado(oferta);
+            perfil.setSemestreAtual(5);
+            return faculdade.getId();
         });
-        var depois = consultaMotorista.consultarResumo(motorista, data.minusDays(3));
-        assertNotEquals(antes.faculdades().getFirst().faculdadeId(), depois.faculdades().getFirst().faculdadeId());
-        assertEquals(novaFaculdade, depois.faculdades().getFirst().faculdadeId());
-        assertEquals(1, depois.totalReservas());
-        transacao.executeWithoutResult(status -> {
-            assertEquals(StatusReserva.CONFIRMADA, reservas.findById(reserva).orElseThrow().getStatusReserva());
-            assertEquals(data.minusDays(3), reservas.findById(reserva).orElseThrow().getDataUtilizacao());
-        });
+
+        var comprovante = service.consultarPainel(alunoId).reservaAtual();
+        assertEquals(legada, comprovante.id());
+        assertNull(comprovante.faculdadeId());
+        assertNull(comprovante.faculdadeNome());
+        assertNull(comprovante.cursoNome());
+        assertNull(comprovante.cursoId());
+        assertNull(comprovante.cursoOfertadoId());
+        assertNull(comprovante.modalidadeEnsino());
+        assertNull(comprovante.semestre());
+        var historico = service.consultarHistorico(alunoId, 0, 10).getContent();
+        assertEquals(java.util.List.of(nova, comprovante), historico);
+        assertEquals(faculdadeOriginal, historico.getFirst().faculdadeId());
+        assertEquals("Faculdade", historico.getFirst().faculdadeNome());
+        assertEquals("Direito", historico.getFirst().cursoNome());
+        assertEquals(cursoOriginal, historico.getFirst().cursoId());
+        assertEquals(ofertaOriginal, historico.getFirst().cursoOfertadoId());
+        assertEquals(ModalidadeEnsino.PRESENCIAL, historico.getFirst().modalidadeEnsino());
+        assertEquals(2, historico.getFirst().semestre());
+
+        var resumo = consultaMotorista.consultarResumo(motorista, sexta);
+        assertEquals(2, resumo.totalReservas());
+        assertEquals(1, resumo.quantidadeFaculdades());
+        assertEquals(faculdadeOriginal, resumo.faculdades().getFirst().faculdadeId());
+        assertEquals(1, resumo.faculdades().getFirst().totalReservas());
+        var desconhecida = resumo.faculdades().getLast();
+        assertNull(desconhecida.faculdadeId());
+        assertNull(desconhecida.faculdadeNome());
+        assertEquals(1, desconhecida.totalReservas());
+        assertEquals(1, desconhecida.pontosEmbarque().getFirst().totalReservas());
+
+        var passageiros = consultaMotorista.consultarPassageirosConfirmados(motorista, sexta, null, pontoId, 0, 2);
+        assertEquals(2, passageiros.getTotalElements());
+        var passageiroLegado = passageiros.stream().filter(p -> p.reservaId().equals(legada)).findFirst().orElseThrow();
+        assertNull(passageiroLegado.faculdadeId());
+        assertNull(passageiroLegado.faculdadeNome());
+        assertTrue(consultaMotorista.consultarPassageirosConfirmados(motorista, sexta, faculdadeAtual, null, 0, 1).isEmpty());
+        assertEquals(1, consultaMotorista.consultarPassageirosConfirmados(motorista, sexta, faculdadeOriginal, null, 0, 1)
+                .getTotalElements());
+
+        assertEquals(faculdadeOriginal, consultaMotorista.consultarResumo(motorista, data).faculdades().getFirst().faculdadeId());
+        assertEquals(1, consultaMotorista.consultarPassageirosConfirmados(motorista, data, faculdadeOriginal, null, 0, 1).getTotalElements());
+        assertTrue(consultaMotorista.consultarPassageirosConfirmados(motorista, data, faculdadeAtual, null, 0, 1).isEmpty());
+        assertNull(reservas.findById(legada).orElseThrow().getFaculdadeIdSnapshot());
+        assertEquals(faculdadeOriginal, reservas.findById(nova.id()).orElseThrow().getFaculdadeIdSnapshot());
     }
 
     @Test void deveRetornarResumoVazioParaDataSemConfirmadas() {
@@ -662,11 +714,13 @@ class ReservaIntegrationTest {
         transacao.executeWithoutResult(status -> assertEquals(2, reservas.count()));
     }
 
-    @Test void deveDetectarReservaSemPerfilEmVezDeOmitirDaContagem() {
+    @Test void deveContarReservaSemPerfilNoGrupoDesconhecido() {
         UUID motorista = motoristaParaResumo();
         persistirReservaParaPainel(data, StatusReserva.CONFIRMADA);
         transacao.executeWithoutResult(status -> perfis.deleteAllInBatch());
-        assertThrows(RegraNegocioException.class, () -> consultaMotorista.consultarResumo(motorista, data));
+        var resumo = consultaMotorista.consultarResumo(motorista, data);
+        assertEquals(1, resumo.totalReservas());
+        assertNull(resumo.faculdades().getFirst().faculdadeId());
         transacao.executeWithoutResult(status -> assertEquals(1, reservas.count()));
     }
 
@@ -695,9 +749,7 @@ class ReservaIntegrationTest {
         // Segunda aluna homônima ("Ana") para validar desempate por ID respeitando a unicidade por aluno/data.
         UUID outraAnaId = alunoParaResumo(ofertaA, 99);
         transacao.executeWithoutResult(status -> usuarios.findById(outraAnaId).orElseThrow().setNome("Ana"));
-        UUID segundaAnaReserva = transacao.execute(status -> reservas.save(Reserva.builder()
-                .aluno(usuarios.findById(outraAnaId).orElseThrow()).pontoEmbarque(pontos.findById(pontoId).orElseThrow())
-                .dataUtilizacao(data).dataHoraReserva(original.dataHoraReserva()).build()).getId());
+        UUID segundaAnaReserva = reservaParaResumo(outraAnaId, pontoId, data, StatusReserva.CONFIRMADA);
         esperados.add(new com.maragogi.maragobus.dto.reserva.PassageiroConfirmadoResponse(segundaAnaReserva, outraAnaId, "Ana", data,
                 faculdadeA, "Alfa", pontoId, "Centro"));
         for (int i = 1; i <= 3; i++) {
@@ -705,9 +757,7 @@ class ReservaIntegrationTest {
             String nome = i == 1 ? "Ana" : i == 2 ? "Bruno" : "Carlos";
             transacao.executeWithoutResult(status -> usuarios.findById(aluno).orElseThrow().setNome(nome));
             UUID embarque = i == 2 ? bairro : pontoId;
-            UUID reserva = transacao.execute(status -> reservas.save(Reserva.builder()
-                    .aluno(usuarios.findById(aluno).orElseThrow()).pontoEmbarque(pontos.findById(embarque).orElseThrow())
-                    .dataUtilizacao(data).dataHoraReserva(original.dataHoraReserva()).build()).getId());
+            UUID reserva = reservaParaResumo(aluno, embarque, data, StatusReserva.CONFIRMADA);
             esperados.add(new com.maragogi.maragobus.dto.reserva.PassageiroConfirmadoResponse(reserva, aluno, nome, data,
                     i == 1 ? faculdadeA : faculdadeB, i == 1 ? "Alfa" : "Beta", embarque, i == 2 ? "Bairro" : "Centro"));
         }
@@ -746,7 +796,7 @@ class ReservaIntegrationTest {
         assertEquals(esperados.size(), resultado.getTotalElements()); assertEquals(esperados.size(), resultado.getTotalPages());
         assertEquals(esperados.isEmpty() ? java.util.List.of() : java.util.List.of(esperados.getFirst()), resultado.getContent());
         var resumo = consultaMotorista.consultarResumo(fixture.motorista(), data);
-        long total = resumo.faculdades().stream().filter(f -> faculdade == null || f.faculdadeId().equals(faculdade))
+        long total = resumo.faculdades().stream().filter(f -> faculdade == null || faculdade.equals(f.faculdadeId()))
                 .flatMap(f -> f.pontosEmbarque().stream()).filter(p -> ponto == null || p.pontoEmbarqueId().equals(ponto))
                 .mapToLong(p -> p.totalReservas()).sum();
         assertEquals(total, resultado.getTotalElements());
@@ -776,20 +826,19 @@ class ReservaIntegrationTest {
         try {
             var resultado = consultaMotorista.consultarPassageirosConfirmados(fixture.motorista(), data, null, null, 0, 2);
             assertEquals(5, resultado.getTotalElements());
-            // Motorista, integridade acadêmica, projeção paginada e countQuery.
-            assertEquals(4, estatisticas.getPrepareStatementCount()); assertEquals(1, estatisticas.getEntityLoadCount());
+            // Motorista, projeção paginada e countQuery.
+            assertEquals(3, estatisticas.getPrepareStatementCount()); assertEquals(1, estatisticas.getEntityLoadCount());
             assertEquals(0, estatisticas.getEntityFetchCount()); assertEquals(0, estatisticas.getEntityUpdateCount());
             assertEquals(0, estatisticas.getEntityInsertCount()); assertEquals(0, estatisticas.getEntityDeleteCount());
         } finally { estatisticas.setStatisticsEnabled(habilitado); }
     }
 
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void deveRejeitarListagemSemPerfilMesmoComFiltrosOuPaginaVazia(boolean filtrada) {
-        UUID motorista = motoristaParaResumo(); persistirReservaParaPainel(data, StatusReserva.CONFIRMADA);
+    @Test void deveContarReservaSemPerfilMesmoQuandoPaginaEstiverVazia() {
+        UUID motorista = motoristaParaResumo();
+        persistirReservaParaPainel(data, StatusReserva.CONFIRMADA);
         transacao.executeWithoutResult(status -> perfis.deleteAllInBatch());
-        assertThrows(RegraNegocioException.class, () -> consultaMotorista.consultarPassageirosConfirmados(
-                motorista, data, filtrada ? UUID.randomUUID() : null, filtrada ? UUID.randomUUID() : null, 10, 10));
-        assertThrows(RegraNegocioException.class, () -> consultaMotorista.consultarResumo(motorista, data));
-        transacao.executeWithoutResult(status -> assertEquals(1, reservas.count()));
+        var pagina = consultaMotorista.consultarPassageirosConfirmados(motorista, data, null, null, 10, 10);
+        assertTrue(pagina.isEmpty());
+        assertEquals(1, pagina.getTotalElements());
     }
 }

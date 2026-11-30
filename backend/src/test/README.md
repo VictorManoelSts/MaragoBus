@@ -79,3 +79,18 @@ local estiver pendente.
 
 Ao terminar, encerre a API com Ctrl+C e execute
 `docker stop maragobus-newman-calendario` para descartar o banco.
+
+## Snapshot acadêmico das reservas
+
+O histórico e o comprovante expõem `faculdadeId`, `faculdadeNome`, `cursoId`,
+`cursoNome`, `cursoOfertadoId`, `modalidadeEnsino` e `semestre` registrados na
+reserva. Cada valor ausente aparece como `null`. As novas colunas são
+anuláveis para preservar reservas legadas e a criação exige o snapshot completo.
+A listagem de passageiros também lê a faculdade da reserva. Quando informado,
+o filtro por faculdade compara somente o ID registrado no snapshot.
+
+O resumo do motorista inclui as reservas sem ID de faculdade em um grupo
+com `faculdadeId` e `faculdadeNome` nulos, com os totais por ponto de
+embarque. O grupo conta em `totalReservas`. `quantidadeFaculdades` conta
+somente os IDs de faculdade conhecidos. Reservas legadas permanecem com
+os dados gravados originalmente.
