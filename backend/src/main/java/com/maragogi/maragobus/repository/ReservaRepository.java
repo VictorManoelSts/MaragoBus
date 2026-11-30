@@ -96,10 +96,9 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
     @Query("""
             select r.id as reservaId, r.aluno.id as alunoId
             from Reserva r
-            where r.dataUtilizacao = :data and r.statusReserva = :status and r.pontoEmbarque.ativo = false
+            where r.dataUtilizacao <= :dataLimite and r.statusReserva = :status and r.pontoEmbarque.ativo = false
             """)
-    List<CandidataFechamento> buscarParaFechamentoPorPontoInativo(
-            @Param("data") LocalDate data, @Param("status") StatusReserva status);
+    List<CandidataFechamento> buscarParaFechamentoPorPontoInativo(@Param("dataLimite") LocalDate dataLimite, @Param("status") StatusReserva status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Reserva> findLockedById(UUID id);

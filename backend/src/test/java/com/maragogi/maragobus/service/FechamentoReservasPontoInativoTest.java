@@ -48,6 +48,20 @@ class FechamentoReservasPontoInativoTest {
         ordem.verify(reservaService).cancelarPorPontoInativo(segundoAluno, segundaReserva);
     }
 
+
+    @Test
+    void deveReconciliarCandidatasPendentesDeDataAnteriorAposCorte() {
+        var agora = LocalDateTime.parse("2026-10-15T11:00:00");
+        var pendenteOntem = candidata();
+        UUID alunoOntem = pendenteOntem.getAlunoId();
+        UUID reservaOntem = pendenteOntem.getReservaId();
+        when(reservas.buscarParaFechamentoPorPontoInativo(agora.toLocalDate(), StatusReserva.CONFIRMADA))
+                .thenReturn(List.of(pendenteOntem));
+
+        fechamento(agora).executar();
+
+        verify(reservaService).cancelarPorPontoInativo(alunoOntem, reservaOntem);
+    }
     private ReservaRepository.CandidataFechamento candidata() {
         var candidata = mock(ReservaRepository.CandidataFechamento.class);
         when(candidata.getAlunoId()).thenReturn(UUID.randomUUID());
