@@ -13,7 +13,9 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
+
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
@@ -36,6 +38,13 @@ public class SolicitacaoAdvertenciaService {
     @Transactional
     public SolicitacaoAdvertenciaResponse solicitar(@NotNull UUID motoristaId,
                                                     @Valid @NotNull CriacaoSolicitacaoAdvertenciaRequest dados) {
+        if (dados.dataFato() == null) {
+            throw new RegraNegocioException("A data do fato é obrigatória.");
+        }
+        LocalDate hoje = LocalDate.now(clock);
+        if (dados.dataFato().isAfter(hoje)) {
+            throw new RegraNegocioException("A data do fato não pode ser futura.");
+        }
         String descricao = dados.descricao();
         if (descricao == null || descricao.isBlank() || descricao.length() > 1000) {
             throw new RegraNegocioException("A descrição é obrigatória e deve ter no máximo 1000 caracteres.");
@@ -56,11 +65,23 @@ public class SolicitacaoAdvertenciaService {
         if (!aluno.isAtivo()) {
             throw new RegraNegocioException("O aluno está inativo.");
         }
-        var solicitacao = SolicitacaoAdvertencia.builder().aluno(aluno).motoristaSolicitante(motorista)
-                .descricao(descricao.strip()).dataHoraSolicitacao(LocalDateTime.now(clock))
-                .status(StatusSolicitacaoAdvertencia.PENDENTE).build();
+        var solicitacao = SolicitacaoAdvertencia.builder()
+                .aluno(aluno)
+                .motoristaSolicitante(motorista)
+                .dataFato(dados.dataFato())
+                .descricao(descricao.strip())
+                .dataHoraSolicitacao(LocalDateTime.now(clock))
+                .status(StatusSolicitacaoAdvertencia.PENDENTE)
+                .build();
         var salva = solicitacaoRepository.save(solicitacao);
-        return new SolicitacaoAdvertenciaResponse(salva.getId(), salva.getMotoristaSolicitante().getId(),
-                salva.getAluno().getId(), salva.getDescricao(), salva.getStatus(), salva.getDataHoraSolicitacao());
+        return new SolicitacaoAdvertenciaResponse(
+                salva.getId(),
+                salva.getMotoristaSolicitante().getId(),
+                salva.getAluno().getId(),
+                salva.getDataFato(),
+                salva.getDescricao(),
+                salva.getStatus(),
+                salva.getDataHoraSolicitacao()
+        );
     }
 }

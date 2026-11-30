@@ -55,7 +55,8 @@ class AnaliseSolicitacaoAdvertenciaServiceTest {
         var pageable = PageRequest.of(pagina, tamanho == null ? 10 : tamanho);
         var itens = new ArrayList<SolicitacaoAdvertenciaPendenteResponse>();
         for (int i = 0; i < quantidade; i++) itens.add(new SolicitacaoAdvertenciaPendenteResponse(new UUID(0, i),
-                UUID.randomUUID(), "Aluno " + i, UUID.randomUUID(), "Motorista " + i, "  Descrição integral\nlinha 2  ",
+                UUID.randomUUID(), "Aluno " + i, UUID.randomUUID(), "Motorista " + i,
+                LocalDate.of(2020, 1, 1).plusDays(i), "  Descrição integral\nlinha 2  ",
                 LocalDateTime.parse("2020-01-01T09:00:00").plusDays(i), StatusSolicitacaoAdvertencia.PENDENTE));
         when(solicitacoes.consultarPorStatus(StatusSolicitacaoAdvertencia.PENDENTE, pageable)).thenReturn(new PageImpl<>(itens, pageable, total));
         var resposta = service().consultarPendentes(admin.getId(), pagina, tamanho);

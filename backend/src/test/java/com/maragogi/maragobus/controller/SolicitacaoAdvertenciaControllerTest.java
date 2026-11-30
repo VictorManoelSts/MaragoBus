@@ -31,6 +31,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -90,12 +91,14 @@ class SolicitacaoAdvertenciaControllerTest {
         UUID motoristaId = UUID.randomUUID();
         UUID alunoId = UUID.randomUUID();
         UUID solicitacaoId = UUID.randomUUID();
+        LocalDate dataFato = LocalDate.of(2026, 11, 27);
         LocalDateTime agora = LocalDateTime.of(2026, 11, 28, 10, 0);
 
         var response = new SolicitacaoAdvertenciaResponse(
                 solicitacaoId,
                 motoristaId,
                 alunoId,
+                dataFato,
                 "Conduta inadequada no embarque",
                 StatusSolicitacaoAdvertencia.PENDENTE,
                 agora
@@ -107,6 +110,7 @@ class SolicitacaoAdvertenciaControllerTest {
         String body = """
                 {
                   "alunoId": "%s",
+                  "dataFato": "2026-11-27",
                   "descricao": "Conduta inadequada no embarque"
                 }
                 """.formatted(alunoId);
@@ -119,6 +123,7 @@ class SolicitacaoAdvertenciaControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(solicitacaoId.toString()))
                 .andExpect(jsonPath("$.status").value("PENDENTE"))
+                .andExpect(jsonPath("$.dataFato").value("2026-11-27"))
                 .andExpect(jsonPath("$.alunoId").value(alunoId.toString()));
 
         verify(solicitacaoService).solicitar(eq(motoristaId), any(CriacaoSolicitacaoAdvertenciaRequest.class));
@@ -132,7 +137,30 @@ class SolicitacaoAdvertenciaControllerTest {
         String body = """
                 {
                   "alunoId": "%s",
+                  "dataFato": "2026-11-27",
                   "descricao": "   "
+                }
+                """.formatted(alunoId);
+
+        mockMvc.perform(post("/api/solicitacoes-advertencia")
+                        .with(csrf())
+                        .with(authentication(authMotorista(motoristaId)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(solicitacaoService);
+    }
+
+    @Test
+    void deveRetornar400QuandoDataFatoEstiverAusente() throws Exception {
+        UUID motoristaId = UUID.randomUUID();
+        UUID alunoId = UUID.randomUUID();
+
+        String body = """
+                {
+                  "alunoId": "%s",
+                  "descricao": "Conduta inadequada"
                 }
                 """.formatted(alunoId);
 
@@ -153,6 +181,7 @@ class SolicitacaoAdvertenciaControllerTest {
         String body = """
                 {
                   "alunoId": "%s",
+                  "dataFato": "2026-11-27",
                   "descricao": "Tentativa indevida"
                 }
                 """.formatted(alunoId);
@@ -173,6 +202,7 @@ class SolicitacaoAdvertenciaControllerTest {
         UUID solicitacaoId = UUID.randomUUID();
         UUID alunoId = UUID.randomUUID();
         UUID motoristaId = UUID.randomUUID();
+        LocalDate dataFato = LocalDate.of(2026, 11, 27);
         LocalDateTime agora = LocalDateTime.of(2026, 11, 28, 10, 15);
 
         var item = new SolicitacaoAdvertenciaPendenteResponse(
@@ -181,6 +211,7 @@ class SolicitacaoAdvertenciaControllerTest {
                 "Aluno Teste",
                 motoristaId,
                 "Motorista Teste",
+                dataFato,
                 "Atraso reiterado",
                 agora,
                 StatusSolicitacaoAdvertencia.PENDENTE
@@ -192,7 +223,8 @@ class SolicitacaoAdvertenciaControllerTest {
         mockMvc.perform(get("/api/solicitacoes-advertencia/pendentes")
                         .with(authentication(authAdmin(adminId))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].id").value(solicitacaoId.toString()));
+                .andExpect(jsonPath("$.content[0].id").value(solicitacaoId.toString()))
+                .andExpect(jsonPath("$.content[0].dataFato").value("2026-11-27"));
 
         verify(analiseService).consultarPendentes(adminId, 0, 10);
     }
@@ -351,5 +383,4 @@ class SolicitacaoAdvertenciaControllerTest {
                 .andExpect(status().isForbidden());
         verifyNoInteractions(solicitacaoService, analiseService);
     }
-
 }
