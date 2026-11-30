@@ -23,9 +23,12 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,7 +42,14 @@ class CursoIntegrationTest {
     @Autowired private CursoRepository repositorio;
     @Autowired private FaculdadeRepository faculdades;
     @Autowired private CursoOfertadoRepository ofertasRepository;
+    @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private JdbcTemplate jdbc;
+
+    private TransactionTemplate novaTransacao() {
+        var tt = new TransactionTemplate(transactionManager);
+        tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return tt;
+    }
 
     @BeforeEach
     @AfterEach
@@ -52,9 +62,10 @@ class CursoIntegrationTest {
 
     @Test
     void persisteDesativacaoFiltraPaginacaoEImpedeNovaOferta() {
-        var desativado = cursos.cadastrar(new CadastroCursoRequest("Curso fictício A"));
-        var ativo = cursos.cadastrar(new CadastroCursoRequest("Curso fictício B"));
-        var faculdade = faculdades.save(Faculdade.builder().nome("Faculdade fictícia").build());
+        String sufixo = UUID.randomUUID().toString().substring(0, 8);
+        var desativado = cursos.cadastrar(new CadastroCursoRequest("Curso fictício A " + sufixo));
+        var ativo = cursos.cadastrar(new CadastroCursoRequest("Curso fictício B " + sufixo));
+        var faculdade = faculdades.save(Faculdade.builder().nome("Faculdade fictícia " + sufixo).build());
         var oferta = ofertas.cadastrar(new CadastroCursoOfertadoRequest(
                 desativado.id(), faculdade.getId(), ModalidadeEnsino.PRESENCIAL));
 
@@ -78,29 +89,32 @@ class CursoIntegrationTest {
     }
 
     @Test
-    @Transactional
     void postgresImpedeNomeDuplicadoMesmoQuandoOCursoEstaInativo() {
-        repositorio.saveAndFlush(Curso.builder().nome("Curso fictício único").ativo(false).build());
+        String nomeUnico = "Curso fictício único " + UUID.randomUUID();
+        novaTransacao().executeWithoutResult(status ->
+                repositorio.saveAndFlush(Curso.builder().nome(nomeUnico).ativo(false).build()));
 
-        assertThatThrownBy(() -> repositorio.saveAndFlush(Curso.builder().nome("Curso fictício único").build()))
+        assertThatThrownBy(() -> novaTransacao().executeWithoutResult(status ->
+                repositorio.saveAndFlush(Curso.builder().nome(nomeUnico).build())))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .rootCause()
                 .isInstanceOfSatisfying(SQLException.class, erro -> assertThat(erro.getSQLState()).isEqualTo("23505"));
     }
 
     @Test
-    @Transactional
     void postgresImpedeOfertaDuplicadaMesmoQuandoInativa() {
-        var curso = repositorio.save(Curso.builder().nome("Curso da oferta única").build());
-        var faculdade = faculdades.save(Faculdade.builder().nome("Faculdade da oferta única").build());
+        String sufixo = UUID.randomUUID().toString();
+        var curso = repositorio.save(Curso.builder().nome("Curso da oferta única " + sufixo).build());
+        var faculdade = faculdades.save(Faculdade.builder().nome("Faculdade da oferta única " + sufixo).build());
         var oferta = ofertasRepository.saveAndFlush(CursoOfertado.builder().curso(curso).faculdade(faculdade)
                 .modalidadeEnsino(ModalidadeEnsino.PRESENCIAL).ativo(false).build());
         var dados = new CadastroCursoOfertadoRequest(curso.getId(), faculdade.getId(), ModalidadeEnsino.PRESENCIAL);
         assertThatThrownBy(() -> ofertas.cadastrar(dados)).isInstanceOf(RegraNegocioException.class);
         assertThat(ofertas.atualizarDados(oferta.getId(), dados).ativo()).isFalse();
 
-        assertThatThrownBy(() -> ofertasRepository.saveAndFlush(CursoOfertado.builder()
-                .curso(curso).faculdade(faculdade).modalidadeEnsino(ModalidadeEnsino.PRESENCIAL).build()))
+        assertThatThrownBy(() -> novaTransacao().executeWithoutResult(status ->
+                ofertasRepository.saveAndFlush(CursoOfertado.builder()
+                        .curso(curso).faculdade(faculdade).modalidadeEnsino(ModalidadeEnsino.PRESENCIAL).build())))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .rootCause()
                 .isInstanceOfSatisfying(SQLException.class, erro -> {
