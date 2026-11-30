@@ -7,14 +7,15 @@ import com.maragogi.maragobus.exception.GlobalExceptionHandler;
 import com.maragogi.maragobus.service.SolicitacaoCadastroService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
+import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
+
 @RestController
-@Profile("curso-local")
 @RequestMapping("/api/solicitacoes-cadastro")
 @RequiredArgsConstructor
 public class SolicitacaoCadastroController {
@@ -37,18 +38,18 @@ public class SolicitacaoCadastroController {
     @PostMapping("/{id}/aprovar")
     public SolicitacaoCadastroResponse aprovar(
             @PathVariable UUID id,
-            @RequestHeader("X-Admin-Id") UUID adminId,
+            Authentication autenticacao,
             @Valid @RequestBody DecisaoSolicitacaoCadastroRequest request,
             @RequestHeader(value = GlobalExceptionHandler.HEADER_CORRELATION_ID, required = false) String correlationId) {
-        return service.aprovar(id, adminId, request.motivo(), correlationId);
+        return service.aprovar(id, adminId(autenticacao), request.motivo(), correlationId);
     }
 
     @PostMapping("/{id}/rejeitar")
     public SolicitacaoCadastroResponse rejeitar(
             @PathVariable UUID id,
-            @RequestHeader("X-Admin-Id") UUID adminId,
+            Authentication autenticacao,
             @Valid @RequestBody DecisaoSolicitacaoCadastroRequest request,
             @RequestHeader(value = GlobalExceptionHandler.HEADER_CORRELATION_ID, required = false) String correlationId) {
-        return service.rejeitar(id, adminId, request.motivo(), correlationId);
+        return service.rejeitar(id, adminId(autenticacao), request.motivo(), correlationId);
     }
 }

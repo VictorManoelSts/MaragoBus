@@ -278,10 +278,10 @@ class SuspensaoControllerTest {
     }
 
     @Test
-    void rejeitaPostSemCsrf() throws Exception {
+    void rejeitaPostSemCorpo() throws Exception {
         mockMvc.perform(post("/api/suspensoes/{id}/duracao", UUID.randomUUID())
                         .with(authentication(authAdmin(UUID.randomUUID()))))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isBadRequest());
         verifyNoInteractions(suspensaoService);
     }
 

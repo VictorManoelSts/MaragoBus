@@ -311,7 +311,7 @@ public class DistribuicaoTransporteService {
     private void validarConsultaOperacional(UUID usuarioId) {
         Usuario usuario = usuarios.findById(usuarioId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
-        if (!usuario.isAtivo()
+        if (!usuario.podeAutenticar()
                 || (usuario.getTipoUsuario() != TipoUsuario.ADMIN && usuario.getTipoUsuario() != TipoUsuario.MOTORISTA)) {
             throw new RegraNegocioException("Somente usuários ativos com perfil de administrador ou motorista podem consultar a distribuição.");
         }
@@ -323,7 +323,7 @@ public class DistribuicaoTransporteService {
         if (motorista.getTipoUsuario() != TipoUsuario.MOTORISTA) {
             throw new RegraNegocioException(mensagemTipo);
         }
-        if (!motorista.isAtivo()) {
+        if (!motorista.podeAutenticar()) {
             throw new RegraNegocioException("O motorista está inativo.");
         }
         return motorista;

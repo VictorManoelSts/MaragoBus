@@ -80,6 +80,13 @@ class SolicitacaoCadastroIntegrationTest {
                 """);
     }
 
+    private UUID cadastrarAdmin() {
+        return usuarioRepository.saveAndFlush(Usuario.builder()
+                .nome("Admin ficticio").cpf("39053344705").telefone("82911111111")
+                .endereco("Centro").email("admin@example.test").senha("hash-de-teste")
+                .tipoUsuario(TipoUsuario.ADMIN).build()).getId();
+    }
+
     private SolicitacaoCadastroRequest requestPadrao(String cpf, String email) {
         return new SolicitacaoCadastroRequest(
                 "Maria Silva",
@@ -93,29 +100,29 @@ class SolicitacaoCadastroIntegrationTest {
 
     @Test
     void naoDeveCriarContaAutenticavelAntesDaVerificacaoEAprovacaoAdmin() {
+        UUID adminId = cadastrarAdmin();
         var resultado = solicitacaoService.solicitarCadastro(
                 requestPadrao("12345678901", "maria@aluno.edu.br"), "corr-fluxo-1");
 
         assertEquals(StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL, resultado.solicitacao().status());
-        assertEquals(0, usuarioRepository.count());
+        assertEquals(1, usuarioRepository.count());
 
         // Não pode aprovar antes da verificação de e-mail
-        UUID adminId = UUID.randomUUID();
         assertThrows(RegraNegocioException.class, () ->
                 solicitacaoService.aprovar(resultado.solicitacao().id(), adminId, "Tentativa precoce", "corr-1"));
-        assertEquals(0, usuarioRepository.count());
+        assertEquals(1, usuarioRepository.count());
 
         // Verifica e-mail com token válido -> ainda não cria conta autenticável
         var verificada = solicitacaoService.verificarEmail(resultado.tokenVerificacaoBruto());
         assertEquals(StatusSolicitacaoCadastro.AGUARDANDO_APROVACAO, verificada.status());
         assertNotNull(verificada.emailVerificadoEm());
-        assertEquals(0, usuarioRepository.count());
+        assertEquals(1, usuarioRepository.count());
 
         // Aprovação pelo ADMIN cria usuário ativo, grava auditoria e enfileira outbox sem vazar senha
         var aprovada = solicitacaoService.aprovar(verificada.id(), adminId, "Documentação conferida", "corr-aprov");
         assertEquals(StatusSolicitacaoCadastro.APROVADA, aprovada.status());
         assertNotNull(aprovada.usuarioCriadoId());
-        assertEquals(1, usuarioRepository.count());
+        assertEquals(2, usuarioRepository.count());
 
         var usuario = usuarioRepository.findById(aprovada.usuarioCriadoId()).orElseThrow();
         assertTrue(usuario.isAtivo());
@@ -187,13 +194,13 @@ class SolicitacaoCadastroIntegrationTest {
                 requestPadrao("44455566677", "rejeitado@aluno.edu.br"), "corr-rej-1");
         solicitacaoService.verificarEmail(resultado.tokenVerificacaoBruto());
 
-        UUID adminId = UUID.randomUUID();
+        UUID adminId = cadastrarAdmin();
         var rejeitada = solicitacaoService.rejeitar(
                 resultado.solicitacao().id(), adminId, "Comprovante divergente", "corr-rej-2");
 
         assertEquals(StatusSolicitacaoCadastro.REJEITADA, rejeitada.status());
         assertNull(rejeitada.usuarioCriadoId());
-        assertEquals(0, usuarioRepository.count());
+        assertEquals(1, usuarioRepository.count());
 
         var auditorias = auditoriaRepository.findByEntidadeTipoAndEntidadeIdOrderByInstanteAsc(
                 "SolicitacaoCadastro", rejeitada.id());

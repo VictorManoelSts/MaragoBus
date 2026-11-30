@@ -54,7 +54,7 @@ public class SolicitacaoAdvertenciaService {
         if (motorista.getTipoUsuario() != TipoUsuario.MOTORISTA) {
             throw new RegraNegocioException("Somente motoristas podem solicitar advertências.");
         }
-        if (!motorista.isAtivo()) {
+        if (!motorista.podeAutenticar()) {
             throw new RegraNegocioException("O motorista está inativo.");
         }
         var aluno = usuarioRepository.findById(dados.alunoId())

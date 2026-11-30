@@ -62,7 +62,7 @@ class CorsSecurityTest {
     }
 
     @Test
-    void exigeCsrfEmPostAutenticadoDaOrigemPermitida() throws Exception {
+    void rejeitaPostDePerfilSemPermissaoNaOrigemPermitida() throws Exception {
         mvc.perform(post(ROTA).header(HttpHeaders.ORIGIN, PORTAL).with(user("usuario")))
                 .andExpect(status().isForbidden())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, PORTAL));

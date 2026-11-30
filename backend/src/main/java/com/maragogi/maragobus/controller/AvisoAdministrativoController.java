@@ -6,7 +6,6 @@ import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.AvisoAdministrativoService;
 import jakarta.validation.Valid;
-import org.springframework.context.annotation.Profile;
 import org.springframework.data.domain.Page;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
@@ -19,9 +18,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 import java.util.UUID;
 
+import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
+
 @RestController
 @Validated
-@Profile("curso-local")
 @RequestMapping("/api/avisos")
 public class AvisoAdministrativoController {
 
@@ -37,7 +37,7 @@ public class AvisoAdministrativoController {
             Authentication autenticacao,
             @RequestBody @Valid CriacaoAvisoAdministrativoRequest dados) {
         return avisoAdministrativoService.publicar(
-                usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
+                adminId(autenticacao),
                 dados);
     }
 
@@ -47,7 +47,7 @@ public class AvisoAdministrativoController {
             @PathVariable UUID id,
             @RequestBody @Valid EdicaoAvisoAdministrativoRequest dados) {
         return avisoAdministrativoService.editar(
-                usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
+                adminId(autenticacao),
                 id,
                 dados);
     }
@@ -57,7 +57,7 @@ public class AvisoAdministrativoController {
             Authentication autenticacao,
             @PathVariable UUID id) {
         return avisoAdministrativoService.consultarHistorico(
-                usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
+                adminId(autenticacao),
                 id);
     }
 
@@ -68,7 +68,7 @@ public class AvisoAdministrativoController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(required = false) Integer size) {
         Page<AvisoAdministrativoResponse> resultado = avisoAdministrativoService.consultarParaAdministracao(
-                usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
+                adminId(autenticacao),
                 incluirArquivados,
                 page,
                 size);
@@ -80,7 +80,7 @@ public class AvisoAdministrativoController {
             Authentication autenticacao,
             @PathVariable UUID id) {
         return avisoAdministrativoService.arquivar(
-                usuarioIdComRole(autenticacao, "ROLE_ADMIN", "Identidade de administrador exigida."),
+                adminId(autenticacao),
                 id);
     }
 

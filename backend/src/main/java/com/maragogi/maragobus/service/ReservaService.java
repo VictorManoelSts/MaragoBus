@@ -253,7 +253,7 @@ public class ReservaService {
         if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
             throw new RegraNegocioException("Somente alunos podem consultar o painel de reservas.");
         }
-        if (!aluno.isAtivo()) {
+        if (!aluno.podeAutenticar()) {
             throw new RegraNegocioException("O aluno está inativo.");
         }
         LocalDate hoje = LocalDate.now(clock);
@@ -281,7 +281,7 @@ public class ReservaService {
         if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
             throw new RegraNegocioException("Somente alunos podem consultar o histórico de reservas.");
         }
-        if (!aluno.isAtivo()) {
+        if (!aluno.podeAutenticar()) {
             throw new RegraNegocioException("O aluno está inativo.");
         }
         var ordenacao = Sort.by(Sort.Order.desc("dataUtilizacao"), Sort.Order.desc("dataHoraReserva"), Sort.Order.asc("id"));
@@ -295,7 +295,7 @@ public class ReservaService {
         if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
             throw new RegraNegocioException(mensagemTipo);
         }
-        if (!aluno.isAtivo()) {
+        if (!aluno.podeAutenticar()) {
             throw new RegraNegocioException("O aluno está inativo.");
         }
         return aluno;

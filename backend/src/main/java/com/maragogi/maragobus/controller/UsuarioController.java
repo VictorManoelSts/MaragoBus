@@ -10,7 +10,6 @@ import com.maragogi.maragobus.service.GestaoUsuariosService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -29,7 +28,6 @@ import java.util.UUID;
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
 @RestController
-@Profile("curso-local")
 @RequestMapping("/api")
 public class UsuarioController {
     private final GestaoUsuariosService gestao;

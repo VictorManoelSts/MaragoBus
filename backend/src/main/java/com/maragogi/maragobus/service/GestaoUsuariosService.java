@@ -147,7 +147,7 @@ public class GestaoUsuariosService {
     }
 
     private void exigirAtivo(Usuario usuario, TipoUsuario tipo) {
-        if (usuario == null || !usuario.isAtivo() || usuario.getTipoUsuario() != tipo) {
+        if (usuario == null || !usuario.podeAutenticar() || usuario.getTipoUsuario() != tipo) {
             throw new AccessDeniedException("Usuário ativo com o papel exigido não encontrado.");
         }
     }

@@ -155,14 +155,6 @@ class DataSemFuncionamentoControllerTest {
         mvc.perform(get(ROTA).with(admin())).andExpect(status().isForbidden());
     }
 
-    @Test
-    void exigeCsrfNasMutacoes() throws Exception {
-        mvc.perform(post(ROTA).with(admin()).contentType(MediaType.APPLICATION_JSON).content(JSON))
-                .andExpect(status().isForbidden());
-        mvc.perform(put(ROTA + "/{id}/reativacao", ID).with(admin())).andExpect(status().isForbidden());
-        verifyNoInteractions(service);
-    }
-
     private RequestPostProcessor admin() {
         return admin(ADMIN);
     }

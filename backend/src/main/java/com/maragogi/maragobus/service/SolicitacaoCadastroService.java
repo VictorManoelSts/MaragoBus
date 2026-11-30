@@ -14,6 +14,7 @@ import com.maragogi.maragobus.repository.SolicitacaoCadastroRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -135,6 +136,7 @@ public class SolicitacaoCadastroService {
 
     @Transactional
     public SolicitacaoCadastroResponse aprovar(UUID solicitacaoId, UUID adminId, String motivo, String correlationId) {
+        exigirAdministrador(adminId);
         var solicitacao = buscarSolicitacaoOuFalhar(solicitacaoId);
         Instant agora = Instant.now();
 
@@ -197,6 +199,7 @@ public class SolicitacaoCadastroService {
 
     @Transactional
     public SolicitacaoCadastroResponse rejeitar(UUID solicitacaoId, UUID adminId, String motivo, String correlationId) {
+        exigirAdministrador(adminId);
         var solicitacao = buscarSolicitacaoOuFalhar(solicitacaoId);
 
         if (solicitacao.getStatus() != StatusSolicitacaoCadastro.AGUARDANDO_APROVACAO
@@ -231,6 +234,13 @@ public class SolicitacaoCadastroService {
         );
 
         return SolicitacaoCadastroResponse.de(atualizada);
+    }
+
+    private void exigirAdministrador(UUID id) {
+        if (id == null || usuarioRepository.findById(id)
+                .filter(u -> u.podeAutenticar() && u.getTipoUsuario() == TipoUsuario.ADMIN).isEmpty()) {
+            throw new AccessDeniedException("Administrador indisponivel.");
+        }
     }
 
     private SolicitacaoCadastro buscarSolicitacaoOuFalhar(UUID id) {

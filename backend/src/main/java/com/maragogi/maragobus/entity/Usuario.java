@@ -43,6 +43,17 @@ public class Usuario {
     @Column(nullable = false)
     private boolean ativo = true;
 
+    @Builder.Default
+    @Column(nullable = false)
+    private boolean habilitado = true;
+
+    @Column(nullable = false)
+    private boolean bloqueado;
+
+    public boolean podeAutenticar() {
+        return ativo && habilitado && !bloqueado;
+    }
+
     @Enumerated(EnumType.STRING)
     @Column(name = "tipo_usuario", nullable = false, length = 20)
     private TipoUsuario tipoUsuario;

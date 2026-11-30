@@ -27,7 +27,6 @@ public class ConsultaReservasMotoristaService {
     private final ReservaRepository reservaRepository;
     private final RegrasTemporaisReserva regrasTemporais;
 
-    // O UUID é interno; a identidade autenticada e a autorização HTTP continuam pendentes.
     @Transactional(readOnly = true)
     public ResumoReservasMotoristaResponse consultarResumo(@NotNull UUID motoristaId, @NotNull LocalDate dataUtilizacao) {
         var motorista = usuarioRepository.findById(motoristaId)
@@ -35,7 +34,7 @@ public class ConsultaReservasMotoristaService {
         if (motorista.getTipoUsuario() != TipoUsuario.MOTORISTA) {
             throw new RegraNegocioException("Somente motoristas podem consultar o resumo de reservas.");
         }
-        if (!motorista.isAtivo()) {
+        if (!motorista.podeAutenticar()) {
             throw new RegraNegocioException("O motorista está inativo.");
         }
         if (!regrasTemporais.ehDiaTransporte(dataUtilizacao)) {
@@ -74,7 +73,7 @@ public class ConsultaReservasMotoristaService {
         if (motorista.getTipoUsuario() != TipoUsuario.MOTORISTA) {
             throw new RegraNegocioException("Somente motoristas podem consultar os passageiros confirmados.");
         }
-        if (!motorista.isAtivo()) {
+        if (!motorista.podeAutenticar()) {
             throw new RegraNegocioException("O motorista está inativo.");
         }
         if (!regrasTemporais.ehDiaTransporte(dataUtilizacao)) {

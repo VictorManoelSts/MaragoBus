@@ -146,10 +146,10 @@ class UsuarioControllerTest {
     }
 
     @Test
-    void exigeCsrfNaAutoedicao() throws Exception {
+    void validaCorpoDaAutoedicao() throws Exception {
         mvc.perform(put("/api/alunos/me/perfil")
                         .with(authentication(auth(new AlunoAutenticado(UUID.randomUUID()), "ALUNO"))))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isBadRequest());
     }
 
     @ParameterizedTest

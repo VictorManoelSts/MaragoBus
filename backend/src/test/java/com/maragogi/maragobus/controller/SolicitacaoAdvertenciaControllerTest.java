@@ -377,10 +377,10 @@ class SolicitacaoAdvertenciaControllerTest {
     }
 
     @Test
-    void rejeitaPostSemCsrf() throws Exception {
+    void rejeitaPostSemCorpo() throws Exception {
         mockMvc.perform(post("/api/solicitacoes-advertencia/{id}/recusar", UUID.randomUUID())
                         .with(authentication(authAdmin(UUID.randomUUID()))))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isBadRequest());
         verifyNoInteractions(solicitacaoService, analiseService);
     }
 }
