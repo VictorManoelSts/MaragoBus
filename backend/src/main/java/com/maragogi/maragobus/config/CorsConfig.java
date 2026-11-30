@@ -1,16 +1,27 @@
 package com.maragogi.maragobus.config;
 
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import com.maragogi.maragobus.security.AutenticacaoService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-
-import static org.springframework.security.config.Customizer.withDefaults;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 @Configuration
 @EnableConfigurationProperties(CorsProperties.class)
@@ -23,13 +34,64 @@ public class CorsConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            @Qualifier("corsConfigurationSource") CorsConfigurationSource corsConfigurationSource) throws Exception {
-        return http
+    @Order(1)
+    public SecurityFilterChain apiSecurity(HttpSecurity http,
+            @Qualifier("corsConfigurationSource") CorsConfigurationSource corsConfigurationSource,
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver erros,
+            ObjectProvider<JwtDecoder> decoder, ObjectProvider<AutenticacaoService> autenticacao) throws Exception {
+        AuthenticationEntryPoint naoAutenticado = (request, response, ex) -> {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            erros.resolveException(request, response, null, ex);
+        };
+        AccessDeniedHandler acessoNegado = (request, response, ex) ->
+                erros.resolveException(request, response, null, ex);
+        var refresh = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh");
+        var bearer = new DefaultBearerTokenResolver();
+
+        return http.securityMatcher("/api/**")
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
-                .authorizeHttpRequests(requests -> requests.anyRequest().authenticated())
-                .formLogin(withDefaults())
-                .httpBasic(withDefaults())
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .requestCache(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(naoAutenticado)
+                        .accessDeniedHandler(acessoNegado))
+                .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/solicitacoes-cadastro",
+                                "/api/solicitacoes-cadastro/verificar-email",
+                                "/api/auth/recuperacao-senha", "/api/auth/recuperacao-senha/confirmacao",
+                                "/api/auth/verificacao-email/confirmacao", "/api/auth/alteracao-email/confirmacao",
+                                "/api/auth/ativacao/confirmacao").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/verificacao-email", "/api/auth/alteracao-email")
+                        .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
+                        .requestMatchers(HttpMethod.POST, "/api/auth/alterar-senha")
+                        .hasAuthority(AutenticacaoService.TROCA_SENHA_OBRIGATORIA)
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout-all")
+                        .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
+                        .requestMatchers("/api/alunos/me/perfil", "/api/reservas", "/api/reservas/**",
+                                "/api/avisos/aluno", "/api/avisos/*/leitura").hasRole("ALUNO")
+                        .requestMatchers("/api/motorista/**").hasRole("MOTORISTA")
+                        .requestMatchers(HttpMethod.POST, "/api/solicitacoes-advertencia").hasRole("MOTORISTA")
+                        .requestMatchers("/api/usuarios/**", "/api/cursos/**", "/api/cursos-ofertados/**",
+                                "/api/faculdades/**", "/api/pontos-embarque/**", "/api/datas-sem-funcionamento/**",
+                                "/api/avisos/**", "/api/suspensoes/**", "/api/solicitacoes-cadastro/**",
+                                "/api/solicitacoes-advertencia/**").hasRole("ADMIN")
+                        .anyRequest().denyAll())
+                .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(naoAutenticado)
+                        .accessDeniedHandler(acessoNegado)
+                        .bearerTokenResolver(request -> refresh.matches(request) ? null : bearer.resolve(request))
+                        .jwt(jwt -> jwt.decoder(token -> decoder.getObject().decode(token))
+                                .jwtAuthenticationConverter(token -> autenticacao.getObject().autenticar(token))))
+                .build();
+    }
+
+    @Bean
+    public SecurityFilterChain demaisRotas(HttpSecurity http,
+            @Qualifier("corsConfigurationSource") CorsConfigurationSource corsConfigurationSource) throws Exception {
+        return http.cors(cors -> cors.configurationSource(corsConfigurationSource))
+                .logout(AbstractHttpConfigurer::disable)
+                .authorizeHttpRequests(requests -> requests.anyRequest().denyAll())
                 .build();
     }
 

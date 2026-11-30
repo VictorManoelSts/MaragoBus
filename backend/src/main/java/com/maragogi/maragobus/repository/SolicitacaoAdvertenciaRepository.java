@@ -26,7 +26,7 @@ public interface SolicitacaoAdvertenciaRepository
     @Query(value = """
             select new com.maragogi.maragobus.dto.solicitacaoadvertencia.SolicitacaoAdvertenciaPendenteResponse(
                 s.id, aluno.id, aluno.nome, motorista.id, motorista.nome,
-                s.descricao, s.dataHoraSolicitacao, s.status)
+                s.dataFato, s.descricao, s.dataHoraSolicitacao, s.status)
             from SolicitacaoAdvertencia s join s.aluno aluno join s.motoristaSolicitante motorista
             where s.status = :status
             order by s.dataHoraSolicitacao asc, s.id asc

@@ -8,7 +8,6 @@ import com.maragogi.maragobus.security.MotoristaAutenticado;
 import com.maragogi.maragobus.service.ConsultaReservasMotoristaService;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import org.springframework.context.annotation.Profile;
 import org.springframework.data.web.PagedModel;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -27,7 +26,6 @@ import java.util.UUID;
 
 @RestController
 @Validated
-@Profile("curso-local")
 @RequestMapping("/api/motorista/reservas")
 public class MotoristaReservasController {
 

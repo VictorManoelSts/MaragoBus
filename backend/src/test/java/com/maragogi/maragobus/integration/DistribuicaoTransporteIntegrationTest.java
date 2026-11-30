@@ -1,6 +1,7 @@
 package com.maragogi.maragobus.integration;
 
 import com.maragogi.maragobus.dto.distribuicao.ItemDistribuicaoRequest;
+import com.maragogi.maragobus.dto.distribuicao.DistribuicaoTransporteResponse;
 import com.maragogi.maragobus.dto.distribuicao.PublicarDistribuicaoRequest;
 import com.maragogi.maragobus.dto.distribuicao.SalvarDistribuicaoRequest;
 import com.maragogi.maragobus.entity.*;
@@ -101,7 +102,7 @@ class DistribuicaoTransporteIntegrationTest {
     @BeforeEach
     void preparar() throws Exception {
         assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-        relogio.definir("2026-10-14T10:00:00");
+        relogio.definir("2026-10-14T11:00:00");
         try (var conexao = dataSource.getConnection()) {
             assertEquals(postgres.getJdbcUrl(), conexao.getMetaData().getURL());
             assertEquals("maragobus_integration_test", conexao.getCatalog());
@@ -142,8 +143,10 @@ class DistribuicaoTransporteIntegrationTest {
 
             LocalDate data = LocalDate.of(2026, 10, 14);
             reservas.save(Reserva.builder().aluno(alunoA).pontoEmbarque(ponto).dataUtilizacao(data)
+                    .faculdadeIdSnapshot(facA.getId()).faculdadeNomeSnapshot(facA.getNome()).cursoNomeSnapshot(curso.getNome())
                     .dataHoraReserva(LocalDateTime.of(2026, 10, 13, 18, 0)).statusReserva(StatusReserva.CONFIRMADA).build());
             reservas.save(Reserva.builder().aluno(alunoB).pontoEmbarque(ponto).dataUtilizacao(data)
+                    .faculdadeIdSnapshot(facB.getId()).faculdadeNomeSnapshot(facB.getNome()).cursoNomeSnapshot(curso.getNome())
                     .dataHoraReserva(LocalDateTime.of(2026, 10, 13, 18, 5)).statusReserva(StatusReserva.CONFIRMADA).build());
 
             motorista1Id = m1.getId();
@@ -159,6 +162,118 @@ class DistribuicaoTransporteIntegrationTest {
     }
 
     private void limparBanco() {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS revisoes_operacionais_distribuicao (
+                    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    data_utilizacao DATE NOT NULL
+                )
+                """);
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS publicacoes_distribuicao_transporte (
+                    distribuicao_id UUID NOT NULL REFERENCES distribuicoes_transporte(id),
+                    numero_versao INTEGER NOT NULL,
+                    autor_id UUID NOT NULL REFERENCES usuarios(id),
+                    autor_nome TEXT NOT NULL,
+                    publicada_em TIMESTAMP NOT NULL,
+                    atribuicoes JSONB NOT NULL,
+                    revisao_operacional BIGINT,
+                    PRIMARY KEY (distribuicao_id, numero_versao)
+                )
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION impedir_mutacao_publicacao_distribuicao() RETURNS TRIGGER
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'Publicações de distribuição são imutáveis';
+                END;
+                $$
+                """);
+        jdbc.execute("""
+                DROP TRIGGER IF EXISTS publicacao_distribuicao_imutavel ON publicacoes_distribuicao_transporte;
+                CREATE TRIGGER publicacao_distribuicao_imutavel
+                    BEFORE UPDATE OR DELETE ON publicacoes_distribuicao_transporte
+                    FOR EACH ROW EXECUTE FUNCTION impedir_mutacao_publicacao_distribuicao();
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION incrementar_revisao_operacional_distribuicao(data DATE) RETURNS VOID
+                LANGUAGE sql AS $$
+                    INSERT INTO revisoes_operacionais_distribuicao (data_utilizacao) VALUES (data);
+                $$
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION invalidar_distribuicao_por_reserva() RETURNS TRIGGER
+                LANGUAGE plpgsql AS $$
+                DECLARE
+                    data_anterior DATE;
+                    data_nova DATE;
+                    data_afetada DATE;
+                BEGIN
+                    IF tg_op = 'UPDATE' AND
+                        (old.data_utilizacao, old.status_reserva, old.aluno_id, old.ponto_embarque_id,
+                         old.ponto_embarque_nome_snapshot, old.faculdade_id_snapshot)
+                        IS NOT DISTINCT FROM
+                        (new.data_utilizacao, new.status_reserva, new.aluno_id, new.ponto_embarque_id,
+                         new.ponto_embarque_nome_snapshot, new.faculdade_id_snapshot) THEN
+                        RETURN NULL;
+                    END IF;
+                    IF tg_op <> 'INSERT' AND old.status_reserva = 'CONFIRMADA' THEN
+                        data_anterior := old.data_utilizacao;
+                    END IF;
+                    IF tg_op <> 'DELETE' AND new.status_reserva = 'CONFIRMADA' THEN
+                        data_nova := new.data_utilizacao;
+                    END IF;
+                    FOR data_afetada IN SELECT DISTINCT d FROM unnest(ARRAY[data_anterior, data_nova]) d
+                                        WHERE d IS NOT NULL ORDER BY d LOOP
+                        PERFORM incrementar_revisao_operacional_distribuicao(data_afetada);
+                    END LOOP;
+                    RETURN NULL;
+                END;
+                $$
+                """);
+        jdbc.execute("""
+                DROP TRIGGER IF EXISTS reserva_revalidar_distribuicao ON reservas;
+                CREATE TRIGGER reserva_revalidar_distribuicao
+                    AFTER INSERT OR UPDATE OR DELETE ON reservas
+                    FOR EACH ROW EXECUTE FUNCTION invalidar_distribuicao_por_reserva();
+                """);
+        jdbc.execute("""
+                CREATE OR REPLACE FUNCTION invalidar_distribuicao_por_motorista() RETURNS TRIGGER
+                LANGUAGE plpgsql AS $$
+                DECLARE
+                    data_afetada DATE;
+                BEGIN
+                    FOR data_afetada IN
+                        SELECT d.data_utilizacao
+                        FROM distribuicoes_transporte d
+                                 JOIN LATERAL (
+                            SELECT p.atribuicoes FROM publicacoes_distribuicao_transporte p
+                            WHERE p.distribuicao_id = d.id ORDER BY p.numero_versao DESC LIMIT 1
+                        ) ultima ON TRUE
+                        WHERE ultima.atribuicoes @> jsonb_build_array(jsonb_build_object('motorista_id', old.id))
+                        ORDER BY d.data_utilizacao
+                    LOOP
+                        PERFORM incrementar_revisao_operacional_distribuicao(data_afetada);
+                    END LOOP;
+                    RETURN NULL;
+                END;
+                $$
+                """);
+        jdbc.execute("""
+                DROP TRIGGER IF EXISTS motorista_revalidar_distribuicao ON usuarios;
+                CREATE TRIGGER motorista_revalidar_distribuicao
+                    AFTER UPDATE OF ativo, tipo_usuario ON usuarios
+                    FOR EACH ROW WHEN (old.ativo AND old.tipo_usuario = 'MOTORISTA'
+                    AND (NOT new.ativo OR new.tipo_usuario <> 'MOTORISTA'))
+                    EXECUTE FUNCTION invalidar_distribuicao_por_motorista();
+                """);
+
+        jdbc.execute("ALTER TABLE publicacoes_distribuicao_transporte DISABLE TRIGGER publicacao_distribuicao_imutavel");
+        try {
+            jdbc.execute("DELETE FROM publicacoes_distribuicao_transporte");
+        } finally {
+            jdbc.execute("ALTER TABLE publicacoes_distribuicao_transporte ENABLE TRIGGER publicacao_distribuicao_imutavel");
+        }
+        jdbc.execute("DELETE FROM revisoes_operacionais_distribuicao");
         historicoRepository.deleteAllInBatch();
         itensRepository.deleteAllInBatch();
         distribuicoes.deleteAllInBatch();
@@ -179,18 +294,15 @@ class DistribuicaoTransporteIntegrationTest {
     void deveExecutarFluxoCompartilhadoExigindoCoberturaDeFaculdadesERegistrandoAuditoria() {
         LocalDate data = LocalDate.of(2026, 10, 14);
 
-        // 1. Motorista 1 cria rascunho cobrindo apenas Faculdade A
         var r1 = distribuicaoService.salvarRascunho(motorista1Id, new SalvarDistribuicaoRequest(
                 data, null, List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista1Id))));
         assertEquals(StatusDistribuicaoTransporte.RASCUNHO, r1.status());
         assertEquals(1, r1.numeroRevisao());
 
-        // 2. Publicação falha pois Faculdade B possui reserva confirmada sem cobertura
         assertThrows(RegraNegocioException.class, () ->
                 distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, r1.versao())));
 
-        // 3. Motorista 2 edita o rascunho compartilhado cobrindo Faculdade A e Faculdade B
-        relogio.definir("2026-10-14T10:30:00");
+        relogio.definir("2026-10-14T11:30:00");
         var r2 = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(
                 data, r1.versao(), List.of(
                 new ItemDistribuicaoRequest(faculdadeAId, motorista1Id),
@@ -200,20 +312,250 @@ class DistribuicaoTransporteIntegrationTest {
         assertEquals(motorista2Id, r2.ultimoEditorId());
         assertTrue(r2.versao() > r1.versao());
 
-        // 4. Motorista 1 publica com sucesso
-        relogio.definir("2026-10-14T11:00:00");
+        relogio.definir("2026-10-14T12:00:00");
         var publicada = distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, r2.versao()));
         assertEquals(StatusDistribuicaoTransporte.PUBLICADA, publicada.status());
         assertEquals(3, publicada.numeroRevisao());
         assertEquals(motorista1Id, publicada.publicadoPorId());
         assertEquals(2, publicada.itens().size());
 
-        // 5. Histórico de auditoria registra CRIACAO, EDICAO e PUBLICACAO em ordem decrescente de revisão
         var historico = distribuicaoService.consultarHistorico(motorista2Id, data, 0, 10);
         assertEquals(3, historico.getTotalElements());
         assertEquals(AcaoAuditoriaDistribuicao.PUBLICACAO, historico.getContent().get(0).acao());
         assertEquals(AcaoAuditoriaDistribuicao.EDICAO, historico.getContent().get(1).acao());
         assertEquals(AcaoAuditoriaDistribuicao.CRIACAO, historico.getContent().get(2).acao());
+    }
+
+    @Test
+    void devePreservarSnapshotERegistrarTransferenciaComAutorReal() {
+        var data = LocalDate.of(2026, 10, 14);
+        assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO,
+                distribuicaoService.consultarParaAluno(data, faculdadeAId).estadoOperacional());
+        var primeira = publicarCompleta(data);
+        assertEquals(1, primeira.ultimaPublicacao().numeroVersao());
+        assertEquals(motorista1Id, distribuicaoService.consultarParaAluno(data, faculdadeAId)
+                .atribuicaoAtual().motoristaId());
+        var reaberta = distribuicaoService.reabrir(motorista2Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
+        assertEquals(primeira.ultimaPublicacao(), reaberta.ultimaPublicacao());
+        var editada = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(data,
+                reaberta.versao(), List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista2Id),
+                new ItemDistribuicaoRequest(faculdadeBId, motorista2Id))));
+        assertEquals(primeira.ultimaPublicacao(), editada.ultimaPublicacao());
+        var segunda = distribuicaoService.publicar(motorista2Id, new PublicarDistribuicaoRequest(data, editada.versao()));
+        assertEquals(2, segunda.ultimaPublicacao().numeroVersao());
+        assertEquals(motorista2Id, segunda.ultimaPublicacao().autorId());
+        assertEquals(motorista1Id.toString(), jdbc.queryForObject("""
+                select atribuicoes -> 0 ->> 'motorista_id'
+                from publicacoes_distribuicao_transporte where numero_versao = 1
+                """, String.class));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update("""
+                update publicacoes_distribuicao_transporte set atribuicoes = '[]' where numero_versao = 1
+                """));
+        var historico = distribuicaoService.consultarHistorico(motorista1Id, data, 0, 10).getContent();
+        for (var acao : List.of(AcaoAuditoriaDistribuicao.TRANSFERENCIA, AcaoAuditoriaDistribuicao.REABERTURA)) {
+            assertTrue(historico.stream().anyMatch(h -> h.acao() == acao
+                    && motorista2Id.equals(h.motoristaResponsavelId())));
+        }
+    }
+
+    @Test
+    void deveRevalidarAposAlteracaoCancelamentoEDesativacaoSemAtribuirSubstituto() {
+        var data = LocalDate.of(2026, 10, 14);
+        var primeira = publicarCompleta(data);
+        jdbc.update("update reservas set ponto_embarque_nome_snapshot = 'Novo ponto' where faculdade_id_snapshot = ?",
+                faculdadeAId);
+        assertPendente(data, 1);
+        var segunda = distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
+        jdbc.update("update reservas set status_reserva = 'CANCELADA_PELO_ALUNO' where faculdade_id_snapshot = ?",
+                faculdadeBId);
+        assertPendente(data, 2);
+        var editada = distribuicaoService.salvarRascunho(motorista1Id, new SalvarDistribuicaoRequest(data,
+                segunda.versao(), List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista1Id))));
+        var terceira = distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, editada.versao()));
+        assertEquals(1, terceira.ultimaPublicacao().atribuicoes().size());
+        jdbc.update("update usuarios set ativo = false where id = ?", motorista1Id);
+        assertPendente(data, 3);
+        assertEquals(StatusDistribuicaoTransporte.DESATUALIZADA,
+                distribuicaoService.consultarPorData(motorista2Id, data).status());
+        assertThrows(RegraNegocioException.class, () -> distribuicaoService.publicar(motorista2Id,
+                new PublicarDistribuicaoRequest(data, terceira.versao())));
+        jdbc.update("update usuarios set ativo = false where id = ?", motorista2Id);
+        assertThrows(RegraNegocioException.class, () -> distribuicaoService.publicar(motorista2Id,
+                new PublicarDistribuicaoRequest(data, terceira.versao())));
+        assertPendente(data, 3);
+        assertEquals(motorista1Id.toString(), jdbc.queryForObject("""
+                select atribuicoes -> 0 ->> 'motorista_id'
+                from publicacoes_distribuicao_transporte where numero_versao = 3
+                """, String.class));
+    }
+
+    @Test
+    void deveReverterSnapshotAuditoriaEEstadoNaMesmaTransacao() {
+        var data = LocalDate.of(2026, 10, 14);
+        var rascunho = criarRascunhoCompleto(data);
+        transacao.executeWithoutResult(tx -> {
+            distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, rascunho.versao()));
+            tx.setRollbackOnly();
+        });
+        assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO,
+                distribuicaoService.consultarParaAluno(data, faculdadeAId).estadoOperacional());
+        assertEquals(rascunho, distribuicaoService.consultarPorData(motorista1Id, data));
+        assertEquals(1, distribuicaoService.consultarHistorico(motorista1Id, data, 0, 10).getTotalElements());
+    }
+
+    @Test
+    void deveRevalidarQuandoAlteracoesDeReservasConfirmamForaDaOrdem() throws Exception {
+        var data = LocalDate.of(2026, 10, 14);
+        var primeira = publicarCompleta(data);
+        var alterada = new CountDownLatch(1);
+        var liberarCommit = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var anterior = executor.submit(() -> transacao.executeWithoutResult(tx -> {
+                jdbc.update("update reservas set ponto_embarque_nome_snapshot = 'Ponto A' where faculdade_id_snapshot = ?",
+                        faculdadeAId);
+                alterada.countDown();
+                try {
+                    assertTrue(liberarCommit.await(15, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }));
+            try {
+                assertTrue(alterada.await(5, TimeUnit.SECONDS));
+                var segunda = executor.submit(() -> {
+                    jdbc.update("update reservas set ponto_embarque_nome_snapshot = 'Ponto B' where faculdade_id_snapshot = ?",
+                            faculdadeBId);
+                    return distribuicaoService.publicar(motorista1Id,
+                            new PublicarDistribuicaoRequest(data, primeira.versao()));
+                }).get(10, TimeUnit.SECONDS);
+                assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, segunda.ultimaPublicacao().estadoOperacional());
+            } finally {
+                liberarCommit.countDown();
+            }
+            anterior.get(5, TimeUnit.SECONDS);
+        }
+        assertPendente(data, 2);
+    }
+
+    @Test
+    void deveGerarUmaUnicaPublicacaoParaDoisMotoristasComAMesmaVersao() throws Exception {
+        var data = LocalDate.of(2026, 10, 14);
+        var rascunho = criarRascunhoCompleto(data);
+        var pedido = new PublicarDistribuicaoRequest(data, rascunho.versao());
+        var iniciar = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var primeira = executor.submit(() -> {
+                assertTrue(iniciar.await(5, TimeUnit.SECONDS));
+                return distribuicaoService.publicar(motorista1Id, pedido);
+            });
+            var segunda = executor.submit(() -> {
+                assertTrue(iniciar.await(5, TimeUnit.SECONDS));
+                return distribuicaoService.publicar(motorista2Id, pedido);
+            });
+            iniciar.countDown();
+            int sucessos = 0;
+            for (var tentativa : List.of(primeira, segunda)) {
+                try {
+                    assertEquals(1, tentativa.get(15, TimeUnit.SECONDS).ultimaPublicacao().numeroVersao());
+                    sucessos++;
+                } catch (ExecutionException e) {
+                    assertInstanceOf(RegraNegocioException.class, e.getCause());
+                    assertTrue(e.getCause().getMessage().contains("Conflito de versão"));
+                }
+            }
+            assertEquals(1, sucessos);
+        }
+        assertEquals(1, jdbc.queryForObject("select count(*) from publicacoes_distribuicao_transporte", Integer.class));
+    }
+
+    @Test
+    void devePublicarSemAtribuicoesQuandoNaoHaReservasConfirmadasAntesDaMeiaNoite() {
+        var data = LocalDate.of(2026, 10, 14);
+        jdbc.update("update reservas set status_reserva = 'CANCELADA_PELO_ALUNO'");
+        relogio.definir("2026-10-14T23:59:59");
+        var rascunho = distribuicaoService.salvarRascunho(motorista1Id,
+                new SalvarDistribuicaoRequest(data, null, List.of()));
+        var publicada = distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, rascunho.versao()));
+        assertTrue(publicada.ultimaPublicacao().atribuicoes().isEmpty());
+        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, publicada.ultimaPublicacao().estadoOperacional());
+    }
+
+    @Test
+    void deveMigrarPublicacaoLegadaPreservandoRascunhoESinalizandoRevalidacao() {
+        var data = LocalDate.of(2026, 10, 14);
+        var rascunho = criarRascunhoCompleto(data);
+        jdbc.execute("create schema legado_distribuicao");
+        try {
+            for (String tabela : List.of("usuarios", "faculdades", "reservas", "distribuicoes_transporte",
+                    "itens_distribuicao_transporte", "historico_distribuicoes_transporte")) {
+                jdbc.execute("create table legado_distribuicao." + tabela + " (like public." + tabela
+                        + " including all)");
+                jdbc.execute("insert into legado_distribuicao." + tabela + " select * from public." + tabela);
+            }
+            jdbc.update("""
+                    update legado_distribuicao.distribuicoes_transporte
+                    set status = 'PUBLICADA', publicado_por_id = ?, data_hora_publicacao = timestamp '2026-10-14 12:00'
+                    where id = ?
+                    """, motorista1Id, rascunho.id());
+            jdbc.execute("""
+                    create table legado_distribuicao.publicacoes_distribuicao_transporte (
+                        distribuicao_id uuid not null,
+                        numero_versao integer not null,
+                        autor_id uuid not null,
+                        autor_nome text not null,
+                        publicada_em timestamp not null,
+                        atribuicoes jsonb not null,
+                        revisao_operacional bigint,
+                        primary key (distribuicao_id, numero_versao)
+                    )
+                    """);
+            jdbc.update("""
+                    insert into legado_distribuicao.publicacoes_distribuicao_transporte
+                    (distribuicao_id, numero_versao, autor_id, autor_nome, publicada_em, atribuicoes)
+                    select d.id, 1, u.id, u.nome, d.data_hora_publicacao,
+                           coalesce((
+                               select jsonb_agg(jsonb_build_object(
+                                   'faculdade_id', f.id, 'faculdade_nome', f.nome,
+                                   'motorista_id', m.id, 'motorista_nome', m.nome) order by f.nome, f.id)
+                               from legado_distribuicao.itens_distribuicao_transporte i
+                               join legado_distribuicao.faculdades f on f.id = i.faculdade_id
+                               join legado_distribuicao.usuarios m on m.id = i.motorista_id
+                               where i.distribuicao_id = d.id
+                           ), '[]'::jsonb)
+                    from legado_distribuicao.distribuicoes_transporte d
+                    join legado_distribuicao.usuarios u on u.id = d.publicado_por_id
+                    where d.id = ?
+                    """, rascunho.id());
+            assertEquals(2, jdbc.queryForObject("""
+                    select jsonb_array_length(atribuicoes)
+                    from legado_distribuicao.publicacoes_distribuicao_transporte
+                    where distribuicao_id = ? and autor_id = ? and revisao_operacional is null
+                    """, Integer.class, rascunho.id(), motorista1Id));
+            assertEquals(2, jdbc.queryForObject("""
+                    select count(*) from legado_distribuicao.itens_distribuicao_transporte where distribuicao_id = ?
+                    """, Integer.class, rascunho.id()));
+        } finally {
+            jdbc.execute("drop schema legado_distribuicao cascade");
+        }
+    }
+
+    private DistribuicaoTransporteResponse publicarCompleta(LocalDate data) {
+        var rascunho = criarRascunhoCompleto(data);
+        return distribuicaoService.publicar(motorista1Id, new PublicarDistribuicaoRequest(data, rascunho.versao()));
+    }
+
+    private DistribuicaoTransporteResponse criarRascunhoCompleto(LocalDate data) {
+        return distribuicaoService.salvarRascunho(motorista1Id, new SalvarDistribuicaoRequest(data, null,
+                List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista1Id),
+                        new ItemDistribuicaoRequest(faculdadeBId, motorista2Id))));
+    }
+
+    private void assertPendente(LocalDate data, int versao) {
+        var aluno = distribuicaoService.consultarParaAluno(data, faculdadeAId);
+        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, aluno.estadoOperacional());
+        assertEquals(versao, aluno.numeroVersao());
+        assertNull(aluno.atribuicaoAtual());
     }
 
     @Test

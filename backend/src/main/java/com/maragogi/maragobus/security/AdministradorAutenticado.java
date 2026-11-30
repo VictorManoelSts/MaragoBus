@@ -6,15 +6,15 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
-public final class AdministradorAutenticado {
-
-    private AdministradorAutenticado() {
-    }
+public record AdministradorAutenticado(UUID id) {
 
     public static UUID adminId(Authentication autenticacao) {
         if (autenticacao != null && autenticacao.isAuthenticated()
                 && autenticacao.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
             Object principal = autenticacao.getPrincipal();
+            if (principal instanceof AdministradorAutenticado admin) {
+                return admin.id();
+            }
             if (principal instanceof UUID uuid) {
                 return uuid;
             }

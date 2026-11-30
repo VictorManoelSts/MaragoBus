@@ -15,7 +15,6 @@ import com.maragogi.maragobus.service.SolicitacaoAdvertenciaService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import org.springframework.context.annotation.Profile;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -36,7 +35,6 @@ import java.util.UUID;
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
 @RestController
-@Profile("curso-local")
 @RequestMapping("/api/solicitacoes-advertencia")
 public class SolicitacaoAdvertenciaController {
 

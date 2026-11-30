@@ -12,7 +12,6 @@ import com.maragogi.maragobus.service.ReservaService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import org.springframework.context.annotation.Profile;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -31,7 +30,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.UUID;
 
 @RestController
-@Profile("curso-local")
 @RequestMapping("/api/reservas")
 public class ReservaController {
     private final ReservaService reservaService;

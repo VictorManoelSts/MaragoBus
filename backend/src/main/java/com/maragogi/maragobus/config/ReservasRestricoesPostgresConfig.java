@@ -23,14 +23,14 @@ public class ReservasRestricoesPostgresConfig {
                                     select 1 from pg_constraint
                                     where conrelid = 'reservas'::regclass
                                       and conname = 'reservas_status_reserva_check'
-                                      and pg_get_constraintdef(oid) not like '%CANCELADA_POR_PONTO_INATIVO%'
+                                      and pg_get_constraintdef(oid) not like '%CANCELADA_POR_DESATIVACAO%'
                                 ) then
                                     alter table reservas
                                         drop constraint reservas_status_reserva_check,
                                         add constraint reservas_status_reserva_check check (
                                             status_reserva in ('CONFIRMADA', 'CANCELADA_PELO_ALUNO',
                                                 'CANCELADA_POR_SUSPENSAO', 'CANCELADA_SEM_FUNCIONAMENTO',
-                                                'CANCELADA_POR_PONTO_INATIVO'));
+                                                'CANCELADA_POR_PONTO_INATIVO', 'CANCELADA_POR_DESATIVACAO'));
                                 end if;
                             end $$;
                             """);

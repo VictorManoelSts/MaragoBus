@@ -34,4 +34,9 @@ public record CadastroUsuarioRequest(
         @SenhaValida
         String senha
 
-) {}
+) {
+    @Override
+    public String toString() {
+        return "CadastroUsuarioRequest[dados omitidos]";
+    }
+}

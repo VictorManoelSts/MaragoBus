@@ -1,9 +1,11 @@
 package com.maragogi.maragobus.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -39,9 +41,31 @@ public class Usuario {
     @Column(nullable = false, length = 254)
     private String senha;
 
+    @JsonIgnore
+    @Column(nullable = false)
+    private boolean alteracaoSenhaObrigatoria;
+
     @Builder.Default
     @Column(nullable = false)
     private boolean ativo = true;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private boolean habilitado = true;
+
+    @Column(nullable = false)
+    private boolean bloqueado;
+
+    @JsonIgnore
+    @Column(nullable = false)
+    private boolean ativacaoPendente;
+
+    @JsonIgnore
+    private Instant emailVerificadoEm;
+
+    public boolean podeAutenticar() {
+        return ativo && habilitado && !bloqueado && !ativacaoPendente;
+    }
 
     @Enumerated(EnumType.STRING)
     @Column(name = "tipo_usuario", nullable = false, length = 20)

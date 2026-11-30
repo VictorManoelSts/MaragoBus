@@ -20,17 +20,6 @@ import java.util.UUID;
 
 public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
 
-    /**
-     * Reservas confirmadas sem snapshot acadêmico completo. As listas operacionais usam somente o snapshot
-     * gravado na reserva, nunca o perfil atual do aluno; esse caso é inconsistência e não é omitido nem inferido.
-     */
-    @Query("""
-            select count(r.id) from Reserva r
-            where r.dataUtilizacao = :data and r.statusReserva = :status
-                and (r.faculdadeIdSnapshot is null or r.faculdadeNomeSnapshot is null)
-            """)
-    long contarReservasSemFaculdade(@Param("data") LocalDate data, @Param("status") StatusReserva status);
-
     @Query(value = """
             select new com.maragogi.maragobus.dto.reserva.PassageiroConfirmadoResponse(
                 r.id, aluno.id, aluno.nome, r.dataUtilizacao,
@@ -45,7 +34,7 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
             order by aluno.nome asc, r.id asc
             """, countQuery = """
             select count(r.id)
-            from Reserva r join r.aluno aluno join r.pontoEmbarque ponto
+            from Reserva r join r.pontoEmbarque ponto
             where r.dataUtilizacao = :data and r.statusReserva = :status
                 and (:faculdadeId is null or r.faculdadeIdSnapshot = :faculdadeId)
                 and (:pontoId is null or ponto.id = :pontoId)
@@ -57,7 +46,7 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
     @Query("""
             select new com.maragogi.maragobus.repository.projection.ResumoReservasPorFaculdadePonto(
                 r.faculdadeIdSnapshot,
-                r.faculdadeNomeSnapshot,
+                case when r.faculdadeIdSnapshot is not null then r.faculdadeNomeSnapshot end,
                 ponto.id,
                 coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome),
                 count(r.id))
@@ -65,10 +54,10 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
             join r.pontoEmbarque ponto
             where r.dataUtilizacao = :data and r.statusReserva = :status
             group by r.faculdadeIdSnapshot,
-                     r.faculdadeNomeSnapshot,
+                     case when r.faculdadeIdSnapshot is not null then r.faculdadeNomeSnapshot end,
                      ponto.id,
                      coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome)
-            order by r.faculdadeNomeSnapshot asc,
+            order by case when r.faculdadeIdSnapshot is not null then r.faculdadeNomeSnapshot end asc nulls last,
                      r.faculdadeIdSnapshot asc,
                      coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome) asc,
                      ponto.id asc
@@ -94,6 +83,10 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
     );
 
     List<Reserva> findByAlunoIdOrderByDataUtilizacaoDesc(UUID alunoId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Reserva> findByAlunoIdAndStatusReservaAndDataUtilizacaoAfterOrderById(
+            UUID alunoId, StatusReserva statusReserva, LocalDate dataUtilizacao);
 
     interface CandidataFechamento {
         UUID getReservaId();

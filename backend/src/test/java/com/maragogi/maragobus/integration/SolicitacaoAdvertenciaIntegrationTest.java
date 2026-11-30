@@ -1,17 +1,18 @@
 package com.maragogi.maragobus.integration;
 
+import com.maragogi.maragobus.dto.solicitacaoadvertencia.AprovacaoSolicitacaoAdvertenciaRequest;
 import com.maragogi.maragobus.dto.solicitacaoadvertencia.CriacaoSolicitacaoAdvertenciaRequest;
+import com.maragogi.maragobus.dto.solicitacaoadvertencia.RecusaSolicitacaoAdvertenciaRequest;
 import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.*;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
 import com.maragogi.maragobus.service.SolicitacaoAdvertenciaService;
+import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.EnumSource;
-import com.maragogi.maragobus.dto.solicitacaoadvertencia.RecusaSolicitacaoAdvertenciaRequest;
-import com.maragogi.maragobus.dto.solicitacaoadvertencia.AprovacaoSolicitacaoAdvertenciaRequest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -36,6 +37,8 @@ class SolicitacaoAdvertenciaIntegrationTest {
     static class RelogioTeste {
         @Bean @Primary Clock clockSolicitacaoTeste() { return Clock.fixed(Instant.parse("2026-10-12T20:15:30Z"), ZoneOffset.UTC); }
     }
+    private static final LocalDate DATA_FATO_VALIDA = LocalDate.of(2026, 10, 12);
+
     @Autowired SolicitacaoAdvertenciaService service;
     @Autowired com.maragogi.maragobus.service.AnaliseSolicitacaoAdvertenciaService analise;
     @Autowired jakarta.persistence.EntityManagerFactory entityManagerFactory;
@@ -66,6 +69,7 @@ class SolicitacaoAdvertenciaIntegrationTest {
         transacao = new TransactionTemplate(manager);
         transacao.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         transacao.executeWithoutResult(status -> {
+            jdbc.execute("UPDATE advertencias SET suspensao_id = NULL");
             suspensoes.deleteAllInBatch(); advertencias.deleteAllInBatch(); solicitacoes.deleteAllInBatch();
             reservas.deleteAllInBatch(); perfis.deleteAllInBatch(); usuarios.deleteAllInBatch();
             ofertas.deleteAllInBatch(); pontos.deleteAllInBatch(); cursos.deleteAllInBatch(); faculdades.deleteAllInBatch();
@@ -90,11 +94,12 @@ class SolicitacaoAdvertenciaIntegrationTest {
 
     @Test void devePersistirSolicitacaoPendentePreservarVinculosENaoCriarAdvertenciaOuSuspensao() {
         var antes = relacionados();
-        var resposta = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, "  Ocorrência relatada  "));
+        var resposta = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "  Ocorrência relatada  "));
         transacao.executeWithoutResult(status -> {
             var persistida = solicitacoes.findById(resposta.id()).orElseThrow();
             assertEquals(motoristaId, persistida.getMotoristaSolicitante().getId());
             assertEquals(alunoId, persistida.getAluno().getId());
+            assertEquals(DATA_FATO_VALIDA, persistida.getDataFato());
             assertEquals("Ocorrência relatada", persistida.getDescricao());
             assertEquals(LocalDateTime.parse("2026-10-12T17:15:30"), persistida.getDataHoraSolicitacao());
             assertEquals(StatusSolicitacaoAdvertencia.PENDENTE, persistida.getStatus());
@@ -105,8 +110,64 @@ class SolicitacaoAdvertenciaIntegrationTest {
         assertEquals(antes, relacionados());
     }
 
+    @Test void deveRejeitarDataFatoInvalidaOuAusenteEMotoristaInativo() {
+        assertThrows(ConstraintViolationException.class, () -> service.solicitar(
+                motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, null, "Sem data")));
+        assertThrows(RegraNegocioException.class, () -> service.solicitar(
+                motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA.plusDays(1), "Data futura")));
+
+        transacao.executeWithoutResult(status -> usuarios.findById(motoristaId).orElseThrow().setAtivo(false));
+        assertThrows(RegraNegocioException.class, () -> service.solicitar(
+                motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "Motorista inativo")));
+
+        transacao.executeWithoutResult(status -> {
+            assertEquals(0, solicitacoes.count());
+            assertEquals(0, advertencias.count());
+            assertEquals(0, suspensoes.count());
+        });
+    }
+
+    @Test void deveGerarSuspensaoPendenteNaTerceiraAdvertenciaSemDuracaoAutomaticaENaoConsumirDuasVezes() {
+        UUID admin = administrador();
+        var s1 = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA.minusDays(2), "Fato 1"));
+        var s2 = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA.minusDays(1), "Fato 2"));
+        var s3 = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "Fato 3"));
+        var s4 = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "Fato 4"));
+
+        var a1 = analise.aprovar(admin, s1.id(), new AprovacaoSolicitacaoAdvertenciaRequest("Ok 1"));
+        var a2 = analise.aprovar(admin, s2.id(), new AprovacaoSolicitacaoAdvertenciaRequest("Ok 2"));
+        assertNull(a1.suspensaoId());
+        assertNull(a2.suspensaoId());
+
+        // 3ª advertência cria suspensão PENDENTE_DURACAO sem definir duração/datas automaticamente
+        var a3 = analise.aprovar(admin, s3.id(), new AprovacaoSolicitacaoAdvertenciaRequest("Ok 3"));
+        assertNotNull(a3.suspensaoId());
+
+        transacao.executeWithoutResult(status -> {
+            var suspensao = suspensoes.findById(a3.suspensaoId()).orElseThrow();
+            assertEquals(StatusSuspensao.PENDENTE_DURACAO, suspensao.getStatus());
+            assertNull(suspensao.getDuracao());
+            assertNull(suspensao.getDataInicio());
+            assertNull(suspensao.getDataFim());
+            assertEquals(a3.advertenciaId(), suspensao.getAdvertenciaOrigem().getId());
+
+            long consumidas = advertencias.findAll().stream()
+                    .filter(ad -> ad.getSuspensao() != null && ad.getSuspensao().getId().equals(suspensao.getId()))
+                    .count();
+            assertEquals(3, consumidas);
+        });
+
+        // 4ª advertência não pode reutilizar advertências já consumidas nem gerar segunda suspensão
+        var a4 = analise.aprovar(admin, s4.id(), new AprovacaoSolicitacaoAdvertenciaRequest("Ok 4"));
+        assertNull(a4.suspensaoId());
+        transacao.executeWithoutResult(status -> {
+            assertEquals(1, suspensoes.count());
+            assertNull(advertencias.findById(a4.advertenciaId()).orElseThrow().getSuspensao());
+        });
+    }
+
     @Test void devePermitirSolicitacoesRepetidasSemUnicidadeNova() {
-        var dados = new CriacaoSolicitacaoAdvertenciaRequest(alunoId, "x".repeat(1000));
+        var dados = new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "x".repeat(1000));
         var primeira = service.solicitar(motoristaId, dados); var segunda = service.solicitar(motoristaId, dados);
         assertNotEquals(primeira.id(), segunda.id());
         transacao.executeWithoutResult(status -> {
@@ -121,7 +182,7 @@ class SolicitacaoAdvertenciaIntegrationTest {
         transacao.executeWithoutResult(status -> usuarios.findById(alunoId).orElseThrow().setAtivo(false));
         var antes = relacionados();
         assertThrows(RegraNegocioException.class, () -> service.solicitar(motoristaId,
-                new CriacaoSolicitacaoAdvertenciaRequest(alunoId, "Motivo")));
+                new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "Motivo")));
         transacao.executeWithoutResult(status -> {
             assertEquals(0, solicitacoes.count()); assertEquals(0, advertencias.count()); assertEquals(0, suspensoes.count());
         });
@@ -129,9 +190,8 @@ class SolicitacaoAdvertenciaIntegrationTest {
     }
 
     @Test void deveFazerRollbackRealAposFalhaControladaNaInsercaoDaSolicitacao() {
-        var existente = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, "Anterior"));
+        var existente = service.solicitar(motoristaId, new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "Anterior"));
         var antes = relacionados();
-        // Injeção temporária de falha apenas no PostgreSQL descartável, sem mock de transações.
         jdbc.execute("""
                 create function falhar_solicitacao_teste() returns trigger language plpgsql as $$
                 begin
@@ -143,7 +203,7 @@ class SolicitacaoAdvertenciaIntegrationTest {
         try {
             jdbc.execute("create trigger falhar_solicitacao_teste after insert on solicitacoes_advertencia for each row execute function falhar_solicitacao_teste()");
             var erro = assertThrows(DataIntegrityViolationException.class, () -> service.solicitar(motoristaId,
-                    new CriacaoSolicitacaoAdvertenciaRequest(alunoId, "Falha controlada")));
+                    new CriacaoSolicitacaoAdvertenciaRequest(alunoId, DATA_FATO_VALIDA, "Falha controlada")));
             assertTrue(erro.getMostSpecificCause().getMessage().contains("FALHA_CONTROLADA_SOLICITACAO"));
         } finally {
             jdbc.execute("drop trigger if exists falhar_solicitacao_teste on solicitacoes_advertencia");
@@ -157,6 +217,7 @@ class SolicitacaoAdvertenciaIntegrationTest {
         });
         assertEquals(antes, relacionados());
     }
+
     private UUID administrador() {
         return transacao.execute(status -> usuarios.save(Usuario.builder().nome("Administrador")
                 .cpf("11144477735").telefone("82988888888").endereco("Rua Admin").email("admin@example.com")
@@ -226,12 +287,12 @@ class SolicitacaoAdvertenciaIntegrationTest {
         try {
             var resultado = analise.consultarPendentes(admin, 0, 2);
             assertEquals(5, resultado.getTotalElements()); assertEquals(2, resultado.getNumberOfElements());
-            // Administrador, projeção paginada e countQuery: não carrega solicitações, aluno ou motorista como entidades.
             assertEquals(3, estatisticas.getPrepareStatementCount()); assertEquals(1, estatisticas.getEntityLoadCount());
             assertEquals(0, estatisticas.getEntityFetchCount()); assertEquals(0, estatisticas.getEntityUpdateCount());
             assertEquals(0, estatisticas.getEntityInsertCount()); assertEquals(0, estatisticas.getEntityDeleteCount());
         } finally { estatisticas.setStatisticsEnabled(habilitado); }
     }
+
     private UUID outroAdministrador() {
         return transacao.execute(status -> usuarios.save(Usuario.builder().nome("Outro Administrador")
                 .cpf("98765432100").telefone("82988888888").endereco("Rua Admin 2").email("admin2@example.com")
@@ -324,7 +385,6 @@ class SolicitacaoAdvertenciaIntegrationTest {
         UUID id = solicitacaoParaConsulta(StatusSolicitacaoAdvertencia.PENDENTE, LocalDateTime.parse("2020-01-01T09:00:00"));
         var relacionadosAntes = relacionados();
         var antes = transacao.execute(status -> jdbc.queryForList("select * from solicitacoes_advertencia order by id"));
-        // Falha temporária no container descartável: não altera o esquema da aplicação.
         jdbc.execute("""
                 create function falhar_recusa_teste() returns trigger language plpgsql as $$
                 begin
@@ -346,6 +406,7 @@ class SolicitacaoAdvertenciaIntegrationTest {
         transacao.executeWithoutResult(status -> { assertEquals(0, advertencias.count()); assertEquals(0, suspensoes.count()); });
         assertEquals(1, analise.consultarPendentes(admin, 0, null).getTotalElements());
     }
+
     private void conferirAprovacao(UUID id, UUID admin, String observacao) {
         transacao.executeWithoutResult(status -> {
             var s = solicitacoes.findById(id).orElseThrow();
@@ -404,7 +465,6 @@ class SolicitacaoAdvertenciaIntegrationTest {
                     end $$
                     """);
         }
-        // Injeção de falha somente no container descartável, sem substituir o gerenciador transacional.
         String tabela = etapa.equals("advertencia") ? "advertencias" : "solicitacoes_advertencia";
         try {
             jdbc.execute("create trigger falhar_aprovacao_teste after " + (etapa.equals("advertencia") ? "insert" : "update")

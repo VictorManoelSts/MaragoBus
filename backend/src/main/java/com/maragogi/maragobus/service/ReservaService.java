@@ -253,7 +253,7 @@ public class ReservaService {
         if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
             throw new RegraNegocioException("Somente alunos podem consultar o painel de reservas.");
         }
-        if (!aluno.isAtivo()) {
+        if (!aluno.podeAutenticar()) {
             throw new RegraNegocioException("O aluno está inativo.");
         }
         LocalDate hoje = LocalDate.now(clock);
@@ -281,7 +281,7 @@ public class ReservaService {
         if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
             throw new RegraNegocioException("Somente alunos podem consultar o histórico de reservas.");
         }
-        if (!aluno.isAtivo()) {
+        if (!aluno.podeAutenticar()) {
             throw new RegraNegocioException("O aluno está inativo.");
         }
         var ordenacao = Sort.by(Sort.Order.desc("dataUtilizacao"), Sort.Order.desc("dataHoraReserva"), Sort.Order.asc("id"));
@@ -295,7 +295,7 @@ public class ReservaService {
         if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
             throw new RegraNegocioException(mensagemTipo);
         }
-        if (!aluno.isAtivo()) {
+        if (!aluno.podeAutenticar()) {
             throw new RegraNegocioException("O aluno está inativo.");
         }
         return aluno;
@@ -336,13 +336,24 @@ public class ReservaService {
         var oferta = perfil.getCursoOfertado();
         var faculdade = oferta == null ? null : oferta.getFaculdade();
         var curso = oferta == null ? null : oferta.getCurso();
+        Integer semestre = perfil.getSemestreAtual();
+        if (oferta == null || oferta.getId() == null || oferta.getModalidadeEnsino() == null
+                || faculdade == null || faculdade.getId() == null || faculdade.getNome() == null
+                || curso == null || curso.getId() == null || curso.getNome() == null
+                || semestre == null || semestre <= 0) {
+            throw new RegraNegocioException("O aluno deve possuir vínculo acadêmico completo para reservar.");
+        }
         return Reserva.builder()
                 .aluno(aluno)
                 .pontoEmbarque(ponto)
                 .pontoEmbarqueNomeSnapshot(ponto.getNome())
-                .faculdadeIdSnapshot(faculdade == null ? null : faculdade.getId())
-                .faculdadeNomeSnapshot(faculdade == null ? null : faculdade.getNome())
-                .cursoNomeSnapshot(curso == null ? null : curso.getNome())
+                .faculdadeIdSnapshot(faculdade.getId())
+                .faculdadeNomeSnapshot(faculdade.getNome())
+                .cursoNomeSnapshot(curso.getNome())
+                .cursoIdSnapshot(curso.getId())
+                .cursoOfertadoIdSnapshot(oferta.getId())
+                .modalidadeEnsinoSnapshot(oferta.getModalidadeEnsino())
+                .semestreSnapshot(semestre)
                 .dataUtilizacao(data)
                 .dataHoraReserva(LocalDateTime.now(clock))
                 .statusReserva(StatusReserva.CONFIRMADA)
@@ -362,7 +373,14 @@ public class ReservaService {
                 reserva.getStatusReserva(),
                 reserva.getPontoEmbarque().getId(),
                 nomePonto,
-                reserva.getDataHoraCancelamento()
+                reserva.getDataHoraCancelamento(),
+                reserva.getFaculdadeIdSnapshot(),
+                reserva.getFaculdadeNomeSnapshot(),
+                reserva.getCursoNomeSnapshot(),
+                reserva.getCursoIdSnapshot(),
+                reserva.getCursoOfertadoIdSnapshot(),
+                reserva.getModalidadeEnsinoSnapshot(),
+                reserva.getSemestreSnapshot()
         );
     }
 

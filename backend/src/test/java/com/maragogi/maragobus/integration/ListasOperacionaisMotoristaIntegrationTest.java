@@ -4,7 +4,6 @@ import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.ModalidadeEnsino;
 import com.maragogi.maragobus.enums.StatusReserva;
 import com.maragogi.maragobus.enums.TipoUsuario;
-import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
 import com.maragogi.maragobus.service.ConsultaReservasMotoristaService;
 import org.junit.jupiter.api.AfterEach;
@@ -288,14 +287,23 @@ class ListasOperacionaisMotoristaIntegrationTest {
     }
 
     @Test
-    void deveRejeitarReservaConfirmadaSemSnapshotSemInferirFaculdadePeloPerfilAtual() {
-        // O perfil do aluno ainda aponta para uma faculdade, mas a reserva confirmada não tem snapshot.
+    void deveManterReservaConfirmadaSemSnapshotNoGrupoDesconhecidoSemInferirFaculdadePeloPerfilAtual() {
+        // O perfil do aluno ainda aponta para a Faculdade Original, mas a reserva confirmada não tem snapshot.
         transacao.executeWithoutResult(status -> jdbc.update(
                 "update reservas set faculdade_id_snapshot = null, faculdade_nome_snapshot = null where status_reserva = 'CONFIRMADA'"));
 
-        assertThrows(RegraNegocioException.class, () -> consultaService.consultarResumo(motoristaId, dataUtilizacao));
-        assertThrows(RegraNegocioException.class, () -> consultaService.consultarPassageirosConfirmados(
-                motoristaId, dataUtilizacao, faculdadeOriginalId, null, 0, 10));
+        var resumo = consultaService.consultarResumo(motoristaId, dataUtilizacao);
+        assertEquals(1L, resumo.totalReservas());
+        assertEquals(0, resumo.quantidadeFaculdades());
+        assertNull(resumo.faculdades().getFirst().faculdadeId());
+        assertNull(resumo.faculdades().getFirst().faculdadeNome());
+
+        // A reserva continua listada (total coerente com o resumo), mas nunca é atribuída à faculdade atual do perfil.
+        var todas = consultaService.consultarPassageirosConfirmados(motoristaId, dataUtilizacao, null, null, 0, 10);
+        assertEquals(1L, todas.getTotalElements());
+        assertNull(todas.getContent().getFirst().faculdadeId());
+        assertEquals(0L, consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, faculdadeOriginalId, null, 0, 10).getTotalElements());
     }
 
     @Test

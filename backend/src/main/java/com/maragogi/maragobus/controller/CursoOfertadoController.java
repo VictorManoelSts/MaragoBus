@@ -8,7 +8,6 @@ import com.maragogi.maragobus.service.CursoOfertadoService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -33,7 +32,6 @@ import java.sql.SQLException;
 import java.util.UUID;
 
 @RestController
-@Profile("curso-local")
 @RequestMapping("/api/cursos-ofertados")
 public class CursoOfertadoController {
     private final CursoOfertadoService cursoOfertadoService;

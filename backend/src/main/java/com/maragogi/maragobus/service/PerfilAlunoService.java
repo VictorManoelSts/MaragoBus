@@ -3,6 +3,7 @@ package com.maragogi.maragobus.service;
 import com.maragogi.maragobus.dto.perfilaluno.AtualizacaoPerfilAlunoRequest;
 import com.maragogi.maragobus.dto.perfilaluno.PerfilAlunoResponse;
 import com.maragogi.maragobus.entity.PerfilAluno;
+import com.maragogi.maragobus.entity.PontoEmbarque;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.CursoOfertadoRepository;
@@ -63,20 +64,32 @@ public class PerfilAlunoService {
             }
         }
 
-        var pontoEmbarque = perfil.getPontoEmbarquePadrao();
-        if (!pontoEmbarque.getId().equals(dados.pontoEmbarquePadraoId())) {
-            pontoEmbarque = pontoEmbarqueRepository.findById(dados.pontoEmbarquePadraoId())
-                    .orElseThrow(() -> new RecursoNaoEncontradoException("Ponto de embarque não encontrado."));
-            if (!pontoEmbarque.isAtivo()) {
-                throw new RegraNegocioException("O ponto de embarque está inativo.");
-            }
-        }
+        var pontoEmbarque = resolverPontoPadrao(perfil, dados.pontoEmbarquePadraoId());
 
         // Todas as validações precedem a mutação da entidade gerenciada.
         perfil.setCursoOfertado(cursoOfertado);
         perfil.setSemestreAtual(dados.semestreAtual());
         perfil.setPontoEmbarquePadrao(pontoEmbarque);
         return converterParaResponse(perfil);
+    }
+
+    @Transactional
+    public void atualizarPontoPadrao(@NotNull UUID usuarioId, @NotNull UUID pontoId) {
+        var perfil = buscarPerfil(usuarioId);
+        perfil.setPontoEmbarquePadrao(resolverPontoPadrao(perfil, pontoId));
+    }
+
+    private PontoEmbarque resolverPontoPadrao(PerfilAluno perfil, UUID pontoId) {
+        var atual = perfil.getPontoEmbarquePadrao();
+        if (atual.getId().equals(pontoId)) {
+            return atual;
+        }
+        var ponto = pontoEmbarqueRepository.findById(pontoId)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Ponto de embarque não encontrado."));
+        if (!ponto.isAtivo()) {
+            throw new RegraNegocioException("O ponto de embarque está inativo.");
+        }
+        return ponto;
     }
 
     private PerfilAluno buscarPerfil(UUID usuarioId) {
