@@ -28,6 +28,7 @@ class SolicitacaoAdvertenciaServiceTest {
     private final Usuario motorista = Usuario.builder().id(UUID.randomUUID()).nome("Motorista").tipoUsuario(TipoUsuario.MOTORISTA).build();
     private final Usuario aluno = Usuario.builder().id(UUID.randomUUID()).nome("Aluno").tipoUsuario(TipoUsuario.ALUNO).build();
     private final Clock clock = Clock.fixed(Instant.parse("2026-10-12T20:15:30Z"), ZoneOffset.UTC);
+    private final LocalDate dataFatoValida = LocalDate.of(2026, 10, 12);
 
     @BeforeAll static void abrir() { validador = Validation.buildDefaultValidatorFactory(); }
     @AfterAll static void fechar() { validador.close(); }
@@ -45,6 +46,7 @@ class SolicitacaoAdvertenciaServiceTest {
         when(solicitacoes.save(any(SolicitacaoAdvertencia.class))).thenAnswer(i -> {
             SolicitacaoAdvertencia s = i.getArgument(0);
             assertNull(s.getId()); assertSame(motorista, s.getMotoristaSolicitante()); assertSame(aluno, s.getAluno());
+            assertEquals(dataFatoValida, s.getDataFato());
             assertEquals(StatusSolicitacaoAdvertencia.PENDENTE, s.getStatus());
             assertEquals(LocalDateTime.parse("2026-10-12T17:15:30"), s.getDataHoraSolicitacao());
             assertNull(s.getAdministradorResponsavel()); assertNull(s.getDataHoraAnalise()); assertNull(s.getObservacaoAnalise());
@@ -55,9 +57,10 @@ class SolicitacaoAdvertenciaServiceTest {
     @ParameterizedTest @ValueSource(strings = {"Motivo", "  Motivo  ", "\tMotivo\n"})
     void deveRegistrarSolicitacaoPendenteComRelacoesHorarioLocalENormalizacao(String motivo) {
         ambosDisponiveis(); salvar();
-        var resposta = service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), motivo));
+        var resposta = service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), dataFatoValida, motivo));
         assertNotNull(resposta.id()); assertEquals(motorista.getId(), resposta.motoristaSolicitanteId());
-        assertEquals(aluno.getId(), resposta.alunoId()); assertEquals("Motivo", resposta.descricao());
+        assertEquals(aluno.getId(), resposta.alunoId()); assertEquals(dataFatoValida, resposta.dataFato());
+        assertEquals("Motivo", resposta.descricao());
         assertEquals(StatusSolicitacaoAdvertencia.PENDENTE, resposta.status());
         assertEquals(LocalDateTime.parse("2026-10-12T17:15:30"), resposta.dataHoraSolicitacao());
         verify(usuarios).findById(motorista.getId()); verify(usuarios).findById(aluno.getId()); verifyNoMoreInteractions(usuarios);
@@ -66,10 +69,19 @@ class SolicitacaoAdvertenciaServiceTest {
         assertEquals("Motorista", motorista.getNome()); assertTrue(motorista.isAtivo());
     }
 
+    @Test
+    void deveRejeitarDataFatoFuturaOuAusente() {
+        assertThrows(RegraNegocioException.class, () -> direto().solicitar(
+                motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), LocalDate.of(2026, 10, 13), "Motivo")));
+        assertThrows(RegraNegocioException.class, () -> direto().solicitar(
+                motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), null, "Motivo")));
+        verifyNoInteractions(usuarios, solicitacoes);
+    }
+
     @ParameterizedTest @ValueSource(ints = {1, 1000})
     void deveAceitarLimitesValidosDeDescricao(int tamanho) {
         ambosDisponiveis(); salvar(); var motivo = "x".repeat(tamanho);
-        assertEquals(motivo, service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), motivo)).descricao());
+        assertEquals(motivo, service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), dataFatoValida, motivo)).descricao());
     }
 
     @ParameterizedTest @ValueSource(strings = {"ausente", "ALUNO", "ADMIN", "inativo"})
@@ -78,7 +90,7 @@ class SolicitacaoAdvertenciaServiceTest {
         else if (!caso.equals("ausente")) motorista.setTipoUsuario(TipoUsuario.valueOf(caso));
         when(usuarios.findById(motorista.getId())).thenReturn(caso.equals("ausente") ? Optional.empty() : Optional.of(motorista));
         Class<? extends RuntimeException> erro = caso.equals("ausente") ? RecursoNaoEncontradoException.class : RegraNegocioException.class;
-        assertThrows(erro, () -> service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), "Motivo")));
+        assertThrows(erro, () -> service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), dataFatoValida, "Motivo")));
         verify(usuarios).findById(motorista.getId()); verifyNoMoreInteractions(usuarios); verifyNoInteractions(solicitacoes);
     }
 
@@ -89,7 +101,7 @@ class SolicitacaoAdvertenciaServiceTest {
         else if (!caso.equals("ausente")) aluno.setTipoUsuario(TipoUsuario.valueOf(caso));
         when(usuarios.findById(aluno.getId())).thenReturn(caso.equals("ausente") ? Optional.empty() : Optional.of(aluno));
         Class<? extends RuntimeException> erro = caso.equals("ausente") ? RecursoNaoEncontradoException.class : RegraNegocioException.class;
-        assertThrows(erro, () -> service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), "Motivo")));
+        assertThrows(erro, () -> service().solicitar(motorista.getId(), new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), dataFatoValida, "Motivo")));
         verifyNoInteractions(solicitacoes); verify(usuarios, never()).save(any());
     }
 
@@ -98,26 +110,26 @@ class SolicitacaoAdvertenciaServiceTest {
     @ParameterizedTest @MethodSource("motivosInvalidos")
     void deveExecutarConstraintsJakartaDaDescricao(String motivo) {
         assertThrows(ConstraintViolationException.class, () -> service().solicitar(motorista.getId(),
-                new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), motivo)));
+                new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), dataFatoValida, motivo)));
         verifyNoInteractions(usuarios, solicitacoes);
     }
 
     @ParameterizedTest @MethodSource("motivosInvalidos")
     void deveProtegerInvarianteDaDescricaoMesmoSemProxyDeValidacao(String motivo) {
         assertThrows(RegraNegocioException.class, () -> direto().solicitar(motorista.getId(),
-                new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), motivo)));
+                new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), dataFatoValida, motivo)));
         verifyNoInteractions(usuarios, solicitacoes);
     }
 
     @ParameterizedTest @ValueSource(strings = {"motorista", "dados", "aluno"})
     void deveValidarIdsERequisicaoObrigatorios(String campo) {
         assertThrows(ConstraintViolationException.class, () -> service().solicitar(campo.equals("motorista") ? null : motorista.getId(),
-                campo.equals("dados") ? null : new CriacaoSolicitacaoAdvertenciaRequest(campo.equals("aluno") ? null : aluno.getId(), "Motivo")));
+                campo.equals("dados") ? null : new CriacaoSolicitacaoAdvertenciaRequest(campo.equals("aluno") ? null : aluno.getId(), dataFatoValida, "Motivo")));
         verifyNoInteractions(usuarios, solicitacoes);
     }
 
     @Test void devePermitirMultiplasSolicitacoesSemInventarUnicidade() {
-        ambosDisponiveis(); salvar(); var dados = new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), "Motivo");
+        ambosDisponiveis(); salvar(); var dados = new CriacaoSolicitacaoAdvertenciaRequest(aluno.getId(), dataFatoValida, "Motivo");
         var service = service(); var primeira = service.solicitar(motorista.getId(), dados); var segunda = service.solicitar(motorista.getId(), dados);
         assertNotEquals(primeira.id(), segunda.id());
         verify(solicitacoes, times(2)).save(any(SolicitacaoAdvertencia.class)); verifyNoMoreInteractions(solicitacoes);

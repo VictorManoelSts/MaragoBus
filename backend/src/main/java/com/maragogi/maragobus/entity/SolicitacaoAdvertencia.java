@@ -4,6 +4,7 @@ import com.maragogi.maragobus.enums.StatusSolicitacaoAdvertencia;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -30,6 +31,9 @@ public class SolicitacaoAdvertencia {
 
     @Column(nullable = false, length = 1000)
     private String descricao;
+
+    @Column(name = "data_fato")
+    private LocalDate dataFato;
 
     @Column(name = "data_hora_solicitacao", nullable = false)
     private LocalDateTime dataHoraSolicitacao;
