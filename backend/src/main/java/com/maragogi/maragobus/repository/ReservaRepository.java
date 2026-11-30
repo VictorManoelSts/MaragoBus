@@ -20,37 +20,34 @@ import java.util.UUID;
 
 public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
 
+    /**
+     * Reservas confirmadas sem snapshot acadêmico completo. As listas operacionais usam somente o snapshot
+     * gravado na reserva, nunca o perfil atual do aluno; esse caso é inconsistência e não é omitido nem inferido.
+     */
     @Query("""
             select count(r.id) from Reserva r
-            left join PerfilAluno perfil on perfil.usuario = r.aluno
-            left join perfil.cursoOfertado oferta
-            left join oferta.faculdade f
             where r.dataUtilizacao = :data and r.statusReserva = :status
-                and coalesce(r.faculdadeIdSnapshot, f.id) is null
+                and (r.faculdadeIdSnapshot is null or r.faculdadeNomeSnapshot is null)
             """)
     long contarReservasSemFaculdade(@Param("data") LocalDate data, @Param("status") StatusReserva status);
 
     @Query(value = """
             select new com.maragogi.maragobus.dto.reserva.PassageiroConfirmadoResponse(
                 r.id, aluno.id, aluno.nome, r.dataUtilizacao,
-                coalesce(r.faculdadeIdSnapshot, f.id),
-                coalesce(r.faculdadeNomeSnapshot, f.nome),
+                r.faculdadeIdSnapshot,
+                r.faculdadeNomeSnapshot,
                 ponto.id,
                 coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome))
             from Reserva r join r.aluno aluno join r.pontoEmbarque ponto
-            left join PerfilAluno perfil on perfil.usuario = aluno
-            left join perfil.cursoOfertado oferta left join oferta.faculdade f
             where r.dataUtilizacao = :data and r.statusReserva = :status
-                and (:faculdadeId is null or coalesce(r.faculdadeIdSnapshot, f.id) = :faculdadeId)
+                and (:faculdadeId is null or r.faculdadeIdSnapshot = :faculdadeId)
                 and (:pontoId is null or ponto.id = :pontoId)
             order by aluno.nome asc, r.id asc
             """, countQuery = """
             select count(r.id)
             from Reserva r join r.aluno aluno join r.pontoEmbarque ponto
-            left join PerfilAluno perfil on perfil.usuario = aluno
-            left join perfil.cursoOfertado oferta left join oferta.faculdade f
             where r.dataUtilizacao = :data and r.statusReserva = :status
-                and (:faculdadeId is null or coalesce(r.faculdadeIdSnapshot, f.id) = :faculdadeId)
+                and (:faculdadeId is null or r.faculdadeIdSnapshot = :faculdadeId)
                 and (:pontoId is null or ponto.id = :pontoId)
             """)
     Page<PassageiroConfirmadoResponse> consultarPassageirosConfirmados(
@@ -59,23 +56,20 @@ public interface ReservaRepository extends JpaRepository<Reserva, UUID> {
 
     @Query("""
             select new com.maragogi.maragobus.repository.projection.ResumoReservasPorFaculdadePonto(
-                coalesce(r.faculdadeIdSnapshot, f.id),
-                coalesce(r.faculdadeNomeSnapshot, f.nome),
+                r.faculdadeIdSnapshot,
+                r.faculdadeNomeSnapshot,
                 ponto.id,
                 coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome),
                 count(r.id))
             from Reserva r
-            left join PerfilAluno perfil on perfil.usuario = r.aluno
-            left join perfil.cursoOfertado oferta
-            left join oferta.faculdade f
             join r.pontoEmbarque ponto
             where r.dataUtilizacao = :data and r.statusReserva = :status
-            group by coalesce(r.faculdadeIdSnapshot, f.id),
-                     coalesce(r.faculdadeNomeSnapshot, f.nome),
+            group by r.faculdadeIdSnapshot,
+                     r.faculdadeNomeSnapshot,
                      ponto.id,
                      coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome)
-            order by coalesce(r.faculdadeNomeSnapshot, f.nome) asc,
-                     coalesce(r.faculdadeIdSnapshot, f.id) asc,
+            order by r.faculdadeNomeSnapshot asc,
+                     r.faculdadeIdSnapshot asc,
                      coalesce(r.pontoEmbarqueNomeSnapshot, ponto.nome) asc,
                      ponto.id asc
             """)

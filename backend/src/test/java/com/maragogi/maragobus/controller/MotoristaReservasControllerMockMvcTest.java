@@ -27,7 +27,11 @@ import java.util.UUID;
 
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -143,5 +147,34 @@ class MotoristaReservasControllerMockMvcTest {
                         .principal(authMotorista())
                         .param("data", "2026-10-17"))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void deveExporSomenteConsultaSemAlterarDadosOperacionais() throws Exception {
+        for (String caminho : List.of("/api/motorista/reservas/resumo", "/api/motorista/reservas/passageiros")) {
+            mockMvc.perform(post(caminho).principal(authMotorista())).andExpect(status().isMethodNotAllowed());
+            mockMvc.perform(put(caminho).principal(authMotorista())).andExpect(status().isMethodNotAllowed());
+            mockMvc.perform(patch(caminho).principal(authMotorista())).andExpect(status().isMethodNotAllowed());
+            mockMvc.perform(delete(caminho).principal(authMotorista())).andExpect(status().isMethodNotAllowed());
+        }
+    }
+
+    @Test
+    void deveRetornarSomenteDadosMinimosDoPassageiroNaListaOperacional() throws Exception {
+        var passageiro = new PassageiroConfirmadoResponse(UUID.randomUUID(), UUID.randomUUID(), "Ana", data,
+                faculdadeId, "Faculdade A", pontoId, "Centro");
+        when(consultaService.consultarPassageirosConfirmados(motoristaId, data, null, null, 0, 10))
+                .thenReturn(new PageImpl<>(List.of(passageiro), PageRequest.of(0, 10), 1));
+
+        mockMvc.perform(get("/api/motorista/reservas/passageiros")
+                        .principal(authMotorista())
+                        .param("data", "2026-10-14"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].alunoNome").value("Ana"))
+                .andExpect(jsonPath("$.content[0].cpf").doesNotExist())
+                .andExpect(jsonPath("$.content[0].email").doesNotExist())
+                .andExpect(jsonPath("$.content[0].telefone").doesNotExist())
+                .andExpect(jsonPath("$.content[0].endereco").doesNotExist())
+                .andExpect(jsonPath("$.page.totalElements").value(1));
     }
 }

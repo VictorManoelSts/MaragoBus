@@ -404,12 +404,22 @@ class ReservaIntegrationTest {
         }
     }
 
+    /** Replica o snapshot acadêmico que o fluxo de reserva grava; deve ser chamado dentro de transação. */
+    private Reserva comSnapshot(Reserva reserva) {
+        var oferta = perfis.findByUsuarioId(reserva.getAluno().getId()).orElseThrow().getCursoOfertado();
+        reserva.setFaculdadeIdSnapshot(oferta.getFaculdade().getId());
+        reserva.setFaculdadeNomeSnapshot(oferta.getFaculdade().getNome());
+        reserva.setCursoNomeSnapshot(oferta.getCurso().getNome());
+        reserva.setPontoEmbarqueNomeSnapshot(reserva.getPontoEmbarque().getNome());
+        return reserva;
+    }
+
     private UUID persistirReservaParaPainel(LocalDate utilizacao, StatusReserva statusReserva) {
-        return transacao.execute(status -> reservas.save(Reserva.builder()
+        return transacao.execute(status -> reservas.save(comSnapshot(Reserva.builder()
                 .aluno(usuarios.findById(alunoId).orElseThrow()).pontoEmbarque(pontos.findById(pontoId).orElseThrow())
                 .dataUtilizacao(utilizacao).dataHoraReserva(utilizacao.minusDays(1).atTime(17, 0))
                 .statusReserva(statusReserva).dataHoraCancelamento(statusReserva == StatusReserva.CONFIRMADA ? null
-                        : utilizacao.atTime(9, 0)).build()).getId());
+                        : utilizacao.atTime(9, 0)).build())).getId());
     }
 
     @Test void deveManterComprovanteAtualAposCriarFuturaEMudarSelecaoNaMeiaNoite() {
@@ -566,10 +576,10 @@ class ReservaIntegrationTest {
     }
 
     private void reservaParaResumo(UUID aluno, UUID embarque, LocalDate utilizacao, StatusReserva estado) {
-        transacao.executeWithoutResult(status -> reservas.save(Reserva.builder()
+        transacao.executeWithoutResult(status -> reservas.save(comSnapshot(Reserva.builder()
                 .aluno(usuarios.findById(aluno).orElseThrow()).pontoEmbarque(pontos.findById(embarque).orElseThrow())
                 .dataUtilizacao(utilizacao).dataHoraReserva(utilizacao.minusDays(1).atTime(17, 0))
-                .statusReserva(estado).dataHoraCancelamento(estado == StatusReserva.CONFIRMADA ? null : utilizacao.atTime(9, 0)).build()));
+                .statusReserva(estado).dataHoraCancelamento(estado == StatusReserva.CONFIRMADA ? null : utilizacao.atTime(9, 0)).build())));
     }
 
     @Test void deveAgregarResumoNoBancoComVinculosInativosSemNMaisUmOuAlteracoes() {
@@ -631,7 +641,7 @@ class ReservaIntegrationTest {
         assertEquals(pontoId, futuro.faculdades().getFirst().pontosEmbarque().getFirst().pontoEmbarqueId());
     }
 
-    @Test void deveRefletirFaculdadeAtualDoPerfilSemAlterarReservaHistorica() {
+    @Test void deveManterFaculdadeDoSnapshotQuandoPerfilMudaDepoisDaReserva() {
         UUID motorista = motoristaParaResumo();
         UUID reserva = persistirReservaParaPainel(data.minusDays(3), StatusReserva.CONFIRMADA);
         var antes = consultaMotorista.consultarResumo(motorista, data.minusDays(3));
@@ -643,8 +653,13 @@ class ReservaIntegrationTest {
             perfil.setCursoOfertado(oferta); return faculdade.getId();
         });
         var depois = consultaMotorista.consultarResumo(motorista, data.minusDays(3));
-        assertNotEquals(antes.faculdades().getFirst().faculdadeId(), depois.faculdades().getFirst().faculdadeId());
-        assertEquals(novaFaculdade, depois.faculdades().getFirst().faculdadeId());
+        assertEquals(antes, depois);
+        assertNotEquals(novaFaculdade, depois.faculdades().getFirst().faculdadeId());
+        var naNova = consultaMotorista.consultarPassageirosConfirmados(motorista, data.minusDays(3), novaFaculdade, null, 0, 10);
+        assertEquals(0, naNova.getTotalElements());
+        var naOriginal = consultaMotorista.consultarPassageirosConfirmados(
+                motorista, data.minusDays(3), antes.faculdades().getFirst().faculdadeId(), null, 0, 10);
+        assertEquals(1, naOriginal.getTotalElements());
         assertEquals(1, depois.totalReservas());
         transacao.executeWithoutResult(status -> {
             assertEquals(StatusReserva.CONFIRMADA, reservas.findById(reserva).orElseThrow().getStatusReserva());
@@ -662,10 +677,11 @@ class ReservaIntegrationTest {
         transacao.executeWithoutResult(status -> assertEquals(2, reservas.count()));
     }
 
-    @Test void deveDetectarReservaSemPerfilEmVezDeOmitirDaContagem() {
+    @Test void deveDetectarReservaSemSnapshotEmVezDeOmitirOuInferirPeloPerfil() {
         UUID motorista = motoristaParaResumo();
         persistirReservaParaPainel(data, StatusReserva.CONFIRMADA);
-        transacao.executeWithoutResult(status -> perfis.deleteAllInBatch());
+        transacao.executeWithoutResult(status -> jdbc.update(
+                "update reservas set faculdade_id_snapshot = null, faculdade_nome_snapshot = null"));
         assertThrows(RegraNegocioException.class, () -> consultaMotorista.consultarResumo(motorista, data));
         transacao.executeWithoutResult(status -> assertEquals(1, reservas.count()));
     }
@@ -695,9 +711,9 @@ class ReservaIntegrationTest {
         // Segunda aluna homônima ("Ana") para validar desempate por ID respeitando a unicidade por aluno/data.
         UUID outraAnaId = alunoParaResumo(ofertaA, 99);
         transacao.executeWithoutResult(status -> usuarios.findById(outraAnaId).orElseThrow().setNome("Ana"));
-        UUID segundaAnaReserva = transacao.execute(status -> reservas.save(Reserva.builder()
+        UUID segundaAnaReserva = transacao.execute(status -> reservas.save(comSnapshot(Reserva.builder()
                 .aluno(usuarios.findById(outraAnaId).orElseThrow()).pontoEmbarque(pontos.findById(pontoId).orElseThrow())
-                .dataUtilizacao(data).dataHoraReserva(original.dataHoraReserva()).build()).getId());
+                .dataUtilizacao(data).dataHoraReserva(original.dataHoraReserva()).build())).getId());
         esperados.add(new com.maragogi.maragobus.dto.reserva.PassageiroConfirmadoResponse(segundaAnaReserva, outraAnaId, "Ana", data,
                 faculdadeA, "Alfa", pontoId, "Centro"));
         for (int i = 1; i <= 3; i++) {
@@ -705,9 +721,9 @@ class ReservaIntegrationTest {
             String nome = i == 1 ? "Ana" : i == 2 ? "Bruno" : "Carlos";
             transacao.executeWithoutResult(status -> usuarios.findById(aluno).orElseThrow().setNome(nome));
             UUID embarque = i == 2 ? bairro : pontoId;
-            UUID reserva = transacao.execute(status -> reservas.save(Reserva.builder()
+            UUID reserva = transacao.execute(status -> reservas.save(comSnapshot(Reserva.builder()
                     .aluno(usuarios.findById(aluno).orElseThrow()).pontoEmbarque(pontos.findById(embarque).orElseThrow())
-                    .dataUtilizacao(data).dataHoraReserva(original.dataHoraReserva()).build()).getId());
+                    .dataUtilizacao(data).dataHoraReserva(original.dataHoraReserva()).build())).getId());
             esperados.add(new com.maragogi.maragobus.dto.reserva.PassageiroConfirmadoResponse(reserva, aluno, nome, data,
                     i == 1 ? faculdadeA : faculdadeB, i == 1 ? "Alfa" : "Beta", embarque, i == 2 ? "Bairro" : "Centro"));
         }
@@ -784,9 +800,10 @@ class ReservaIntegrationTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void deveRejeitarListagemSemPerfilMesmoComFiltrosOuPaginaVazia(boolean filtrada) {
+    void deveRejeitarListagemSemSnapshotMesmoComFiltrosOuPaginaVazia(boolean filtrada) {
         UUID motorista = motoristaParaResumo(); persistirReservaParaPainel(data, StatusReserva.CONFIRMADA);
-        transacao.executeWithoutResult(status -> perfis.deleteAllInBatch());
+        transacao.executeWithoutResult(status -> jdbc.update(
+                "update reservas set faculdade_id_snapshot = null, faculdade_nome_snapshot = null"));
         assertThrows(RegraNegocioException.class, () -> consultaMotorista.consultarPassageirosConfirmados(
                 motorista, data, filtrada ? UUID.randomUUID() : null, filtrada ? UUID.randomUUID() : null, 10, 10));
         assertThrows(RegraNegocioException.class, () -> consultaMotorista.consultarResumo(motorista, data));
