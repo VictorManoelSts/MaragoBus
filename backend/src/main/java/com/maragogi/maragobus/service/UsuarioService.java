@@ -259,10 +259,14 @@ public class UsuarioService {
             );
         }
 
-        ValidadorSenha.validar(dados.novaSenha());
+        substituirSenha(usuario, dados.novaSenha());
+    }
+
+    void substituirSenha(Usuario usuario, String novaSenha) {
+        ValidadorSenha.validar(novaSenha);
 
         if (passwordEncoder.matches(
-                dados.novaSenha(),
+                novaSenha,
                 usuario.getSenha()
         )) {
             throw new RegraNegocioException(
@@ -271,7 +275,7 @@ public class UsuarioService {
         }
 
         usuario.setSenha(
-                passwordEncoder.encode(dados.novaSenha())
+                passwordEncoder.encode(novaSenha)
         );
     }
 }

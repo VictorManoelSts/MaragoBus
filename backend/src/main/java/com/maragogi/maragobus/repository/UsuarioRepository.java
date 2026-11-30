@@ -28,6 +28,9 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
 
     Optional<Usuario> findByCpf(String cpf);
 
+    @Query("select u.id from Usuario u where lower(trim(u.email)) = :email")
+    Optional<UUID> buscarIdPorEmailNormalizado(@Param("email") String email);
+
     @Query("select u.senha from Usuario u where u.cpf = :cpf")
     Optional<String> buscarHashPorCpf(@Param("cpf") String cpf);
 

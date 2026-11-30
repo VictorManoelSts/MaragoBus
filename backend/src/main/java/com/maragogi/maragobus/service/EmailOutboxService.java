@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -44,7 +45,7 @@ public class EmailOutboxService {
                 : UUID.randomUUID().toString();
 
         var outbox = EmailOutbox.builder()
-                .destinatario(destinatario.trim().toLowerCase())
+                .destinatario(destinatario.trim().toLowerCase(Locale.ROOT))
                 .assunto(assunto.trim())
                 .tipoTemplate(tipoTemplate.trim())
                 .payloadSeguro(payloadSeguro.trim())

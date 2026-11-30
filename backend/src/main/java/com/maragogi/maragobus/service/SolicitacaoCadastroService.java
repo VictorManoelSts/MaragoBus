@@ -162,6 +162,7 @@ public class SolicitacaoCadastroService {
                 .telefone(solicitacao.getTelefone())
                 .endereco(solicitacao.getEndereco())
                 .email(solicitacao.getEmail())
+                .emailVerificadoEm(solicitacao.getEmailVerificadoEm())
                 .senha(solicitacao.getSenhaHash())
                 .ativo(true)
                 .tipoUsuario(TipoUsuario.ALUNO)

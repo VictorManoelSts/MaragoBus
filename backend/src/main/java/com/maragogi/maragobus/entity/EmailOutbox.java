@@ -20,7 +20,7 @@ public class EmailOutbox {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, length = 256)
+    @Column(length = 256)
     private String destinatario;
 
     @Column(nullable = false, length = 160)
@@ -29,7 +29,7 @@ public class EmailOutbox {
     @Column(name = "tipo_template", nullable = false, length = 60)
     private String tipoTemplate;
 
-    @Column(name = "payload_seguro", nullable = false, length = 1000)
+    @Column(name = "payload_seguro", length = 1000)
     private String payloadSeguro;
 
     @Enumerated(EnumType.STRING)

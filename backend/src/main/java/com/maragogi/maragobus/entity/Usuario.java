@@ -5,6 +5,7 @@ import com.maragogi.maragobus.enums.TipoUsuario;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -55,8 +56,15 @@ public class Usuario {
     @Column(nullable = false)
     private boolean bloqueado;
 
+    @JsonIgnore
+    @Column(nullable = false)
+    private boolean ativacaoPendente;
+
+    @JsonIgnore
+    private Instant emailVerificadoEm;
+
     public boolean podeAutenticar() {
-        return ativo && habilitado && !bloqueado;
+        return ativo && habilitado && !bloqueado && !ativacaoPendente;
     }
 
     @Enumerated(EnumType.STRING)

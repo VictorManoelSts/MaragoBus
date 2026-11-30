@@ -178,7 +178,7 @@ public class AutenticacaoService {
         return autenticado;
     }
 
-    private void validarSessao(UUID sessaoId, UUID usuarioId) {
+    public void validarSessao(UUID sessaoId, UUID usuarioId) {
         sessoes.buscar(sessaoId, usuarioId).filter(sessao -> sessao.validaEm(Instant.now()))
                 .orElseThrow(AutenticacaoService::credenciaisInvalidas);
     }

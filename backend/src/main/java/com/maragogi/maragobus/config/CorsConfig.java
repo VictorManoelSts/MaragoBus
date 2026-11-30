@@ -58,7 +58,12 @@ public class CorsConfig {
                         .accessDeniedHandler(acessoNegado))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/solicitacoes-cadastro",
-                                "/api/solicitacoes-cadastro/verificar-email").permitAll()
+                                "/api/solicitacoes-cadastro/verificar-email",
+                                "/api/auth/recuperacao-senha", "/api/auth/recuperacao-senha/confirmacao",
+                                "/api/auth/verificacao-email/confirmacao", "/api/auth/alteracao-email/confirmacao",
+                                "/api/auth/ativacao/confirmacao").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/verificacao-email", "/api/auth/alteracao-email")
+                        .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
                         .requestMatchers(HttpMethod.POST, "/api/auth/alterar-senha")
                         .hasAuthority(AutenticacaoService.TROCA_SENHA_OBRIGATORIA)
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()

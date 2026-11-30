@@ -153,7 +153,7 @@ class FlywayMigrationIntegrationTest {
                 .load()
                 .migrate();
 
-        assertEquals(8, resultado.migrationsExecuted);
+        assertEquals(10, resultado.migrationsExecuted);
 
         try (var conn = DriverManager.getConnection(urlLegado, POSTGRES.getUsername(), POSTGRES.getPassword());
              var st = conn.createStatement()) {

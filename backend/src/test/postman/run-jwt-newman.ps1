@@ -1,4 +1,4 @@
-param([ValidateRange(1024, 65535)][int] $ApiPort = 18081)
+param([ValidateRange(1024, 65535)][int] $ApiPort = 18081, [switch] $AcoesConta)
 
 $ErrorActionPreference = 'Stop'
 $backend = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -39,6 +39,7 @@ $started = $false
 $logs = Join-Path $backend "target/$container"
 $baseUrl = "http://127.0.0.1:$ApiPort"
 $previousKey = [Environment]::GetEnvironmentVariable('JWT_SECRET_BASE64', 'Process')
+$previousActionKey = [Environment]::GetEnvironmentVariable('ACOES_CONTA_CHAVE_BASE64', 'Process')
 try {
     Invoke-Checked docker @('run', '--rm', '-d', '--name', $container, '-p', '127.0.0.1::5432',
         '-e', 'POSTGRES_DB=maragobus_jwt_newman', '-e', 'POSTGRES_USER=newman',
@@ -57,8 +58,17 @@ try {
 
     $key = New-Object byte[] 32
     $random = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $random.GetBytes($key) } finally { $random.Dispose() }
-    $env:JWT_SECRET_BASE64 = [Convert]::ToBase64String($key)
+    try {
+        $random.GetBytes($key)
+        $env:JWT_SECRET_BASE64 = [Convert]::ToBase64String($key)
+        if ($AcoesConta) {
+            $random.GetBytes($key)
+            $env:ACOES_CONTA_CHAVE_BASE64 = [Convert]::ToBase64String($key)
+        }
+    } finally {
+        [Array]::Clear($key, 0, $key.Length)
+        $random.Dispose()
+    }
     $api = Start-Process -FilePath $java -ArgumentList @('-jar', ('"' + $jar + '"'),
         '--server.address=127.0.0.1', "--server.port=$ApiPort",
         '--spring.config.import=', '--spring.profiles.active=curso-local',
@@ -84,8 +94,13 @@ try {
         docker exec -i $container psql -v ON_ERROR_STOP=1 -U newman -d maragobus_jwt_newman
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao carregar as contas ficticias.' }
 
-    Invoke-Checked npx.cmd @('--yes', 'newman@6.2.2', 'run', (Join-Path $PSScriptRoot 'Jwt.postman_collection.json'),
-        '--env-var', "baseUrl=$baseUrl", '--ignore-redirects', '--timeout-request', '10000')
+    if ($AcoesConta) {
+        Invoke-Checked npx.cmd @('--yes', '--package=newman@6.2.2', '--', 'node',
+            (Join-Path $PSScriptRoot 'run-acoes-conta-newman.cjs'), $baseUrl, $container)
+    } else {
+        Invoke-Checked npx.cmd @('--yes', 'newman@6.2.2', 'run', (Join-Path $PSScriptRoot 'Jwt.postman_collection.json'),
+            '--env-var', "baseUrl=$baseUrl", '--ignore-redirects', '--timeout-request', '10000')
+    }
 } finally {
     try {
         if ($api -and -not $api.HasExited) {
@@ -94,6 +109,7 @@ try {
         }
     } finally {
         [Environment]::SetEnvironmentVariable('JWT_SECRET_BASE64', $previousKey, 'Process')
+        [Environment]::SetEnvironmentVariable('ACOES_CONTA_CHAVE_BASE64', $previousActionKey, 'Process')
         if ($started) { Invoke-Checked docker @('stop', $container) | Out-Null }
     }
 }
