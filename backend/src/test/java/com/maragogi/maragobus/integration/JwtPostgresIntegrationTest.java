@@ -6,26 +6,44 @@ import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.repository.SolicitacaoCadastroRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
+import com.maragogi.maragobus.repository.SessaoAutenticadaRepository;
 import com.maragogi.maragobus.service.SolicitacaoCadastroService;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"})
 @AutoConfigureMockMvc
 @Import(PostgresTestConfiguration.class)
+@ExtendWith(OutputCaptureExtension.class)
 class JwtPostgresIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired UsuarioRepository usuarios;
@@ -33,6 +51,213 @@ class JwtPostgresIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired SolicitacaoCadastroService cadastros;
     @Autowired SolicitacaoCadastroRepository solicitacoes;
+    @Autowired JwtDecoder decoder;
+    @Value("${maragobus.jwt.secret-base64}") String chaveJwt;
+    @MockitoSpyBean SessaoAutenticadaRepository sessoes;
+
+    @Test
+    void rotacionaERevogaSomenteAFamiliaDoReplay(CapturedOutput logs) throws Exception {
+        var usuario = criar("10000000001", TipoUsuario.ADMIN);
+        var primeiro = entrar(usuario);
+        var outro = entrar(usuario);
+        UUID id = sessao(primeiro);
+        assertNotEquals(id, sessao(outro));
+        assertEquals(1, contarTokens(id));
+        assertEquals(604800L, jdbc.queryForObject("""
+                select extract(epoch from expira_em - emitida_em)::bigint
+                from sessoes_autenticadas where id = ?
+                """, Long.class, id));
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from refresh_tokens where sessao_id = ?
+                and hash = sha256(convert_to(?, 'UTF8'))
+                """, Integer.class, id, primeiro.refresh()));
+
+        var sucessor = lerTokens(mvc.perform(post("/api/auth/refresh")
+                        .header("Authorization", "Bearer jwt.anterior.invalido")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken":"%s"}
+                                """.formatted(primeiro.refresh())))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn().getResponse().getContentAsString());
+        assertEquals(id, sessao(sucessor));
+        assertNotEquals(primeiro.refresh(), sucessor.refresh());
+        assertNotEquals(primeiro.access(), sucessor.access());
+        assertEquals(2, contarTokens(id));
+        renovar(primeiro, 401);
+        assertEquals("REPLAY", motivo(id));
+        renovar(sucessor, 401);
+        verificarAcesso(sucessor, 401);
+        verificarAcesso(outro, 200);
+        assertFalse(logs.getAll().contains(primeiro.refresh()));
+        assertFalse(logs.getAll().contains(sucessor.refresh()));
+        assertFalse(logs.getAll().contains(primeiro.access()));
+        assertFalse(logs.getAll().contains("SenhaFicticia89!"));
+        assertFalse(logs.getAll().contains(chaveJwt));
+    }
+
+    @Test
+    void somenteUmRefreshConcorrenteRetornaSucessoEFamiliaFicaRevogada() throws Exception {
+        var token = entrar(criar("10000000002", TipoUsuario.ADMIN));
+        var ambosEncontraramOToken = new CyclicBarrier(2);
+        doAnswer(chamada -> {
+            var usuario = chamada.callRealMethod();
+            ambosEncontraramOToken.await(10, TimeUnit.SECONDS);
+            return usuario;
+        }).when(sessoes).usuarioDoToken(any(byte[].class));
+        Callable<Integer> renovar = () -> respostaRefresh(token).andReturn().getResponse().getStatus();
+        assertEquals(List.of(200, 401), concorrer(renovar, renovar).stream().sorted().toList());
+        assertEquals(2, contarTokens(sessao(token)));
+        assertEquals("REPLAY", motivo(sessao(token)));
+        verificarAcesso(token, 401);
+    }
+
+    @Test
+    void logoutInvalidaSessaoAtualELogoutAllInvalidaAsRestantes() throws Exception {
+        var usuario = criar("10000000003", TipoUsuario.ADMIN);
+        var primeiro = entrar(usuario);
+        var segundo = entrar(usuario);
+        var terceiro = entrar(usuario);
+        assertEquals(204, logout(primeiro, "/api/auth/logout"));
+        assertEquals("LOGOUT", motivo(sessao(primeiro)));
+        verificarAcesso(primeiro, 401);
+        renovar(primeiro, 401);
+        verificarAcesso(segundo, 200);
+        assertEquals(204, logout(segundo, "/api/auth/logout-all"));
+        assertEquals("LOGOUT_ALL", motivo(sessao(terceiro)));
+        verificarAcesso(segundo, 401);
+        verificarAcesso(terceiro, 401);
+        renovar(terceiro, 401);
+    }
+
+    @Test
+    void desativacaoEReativacaoNaoRestauramSessoesEBloqueioImpedeAcesso() throws Exception {
+        var usuario = criar("10000000004", TipoUsuario.ADMIN);
+        var token = entrar(usuario);
+        jdbc.update("update usuarios set ativo = false where id = ?", usuario.getId());
+        assertEquals("CONTA_INDISPONIVEL", motivo(sessao(token)));
+        verificarAcesso(token, 401);
+        renovar(token, 401);
+        jdbc.update("update usuarios set ativo = true where id = ?", usuario.getId());
+        verificarAcesso(token, 401);
+        renovar(token, 401);
+        var novaSessao = entrar(usuario);
+        jdbc.update("update usuarios set bloqueado = true where id = ?", usuario.getId());
+        verificarAcesso(novaSessao, 401);
+        renovar(novaSessao, 401);
+        respostaLogin(usuario).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void renovacaoNaoAlteraPrazoAbsoluto() throws Exception {
+        var token = entrar(criar("10000000005", TipoUsuario.ADMIN));
+        UUID id = sessao(token);
+        jdbc.update("""
+                update sessoes_autenticadas
+                set emitida_em = now() - interval '167 hours', expira_em = now() + interval '1 hour' where id = ?
+                """, id);
+        var prazo = jdbc.queryForObject("select expira_em from sessoes_autenticadas where id = ?",
+                java.sql.Timestamp.class, id);
+        var sucessor = renovar(token, 200);
+        assertEquals(prazo, jdbc.queryForObject("select expira_em from sessoes_autenticadas where id = ?",
+                java.sql.Timestamp.class, id));
+        jdbc.update("""
+                update sessoes_autenticadas
+                set emitida_em = now() - interval '168 hours', expira_em = now() where id = ?
+                """, id);
+        verificarAcesso(sucessor, 401);
+        renovar(sucessor, 401);
+    }
+
+    @Test
+    void falhaNaPersistenciaFazRollbackDoConsumo() throws Exception {
+        var token = entrar(criar("10000000006", TipoUsuario.ADMIN));
+        UUID id = sessao(token);
+        doThrow(new DataAccessResourceFailureException("Falha ficticia"))
+                .doCallRealMethod().when(sessoes).emitir(any(byte[].class), eq(id), any());
+        respostaRefresh(token).andExpect(status().is5xxServerError());
+        assertEquals(1, contarTokens(id));
+        renovar(token, 200);
+        assertEquals(2, contarTokens(id));
+    }
+
+    @Test
+    void logoutConcorrenteComRefreshDeixaAFamiliaRevogada() throws Exception {
+        var token = entrar(criar("10000000007", TipoUsuario.ADMIN));
+        var respostas = concorrer(() -> logout(token, "/api/auth/logout"),
+                () -> respostaRefresh(token).andReturn().getResponse().getStatus());
+        assertEquals(204, respostas.getFirst());
+        org.junit.jupiter.api.Assertions.assertTrue(List.of(200, 401).contains(respostas.getLast()));
+        assertEquals("LOGOUT", motivo(sessao(token)));
+        verificarAcesso(token, 401);
+        renovar(token, 401);
+    }
+
+    private List<Integer> concorrer(Callable<Integer> primeira, Callable<Integer> segunda) throws Exception {
+        var barreira = new CyclicBarrier(2);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = executor.submit(() -> {
+                barreira.await(10, TimeUnit.SECONDS);
+                return primeira.call();
+            });
+            var b = executor.submit(() -> {
+                barreira.await(10, TimeUnit.SECONDS);
+                return segunda.call();
+            });
+            return List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS));
+        }
+    }
+
+    private String motivo(UUID id) {
+        return jdbc.queryForObject("select motivo_revogacao from sessoes_autenticadas where id = ?", String.class, id);
+    }
+
+    private int contarTokens(UUID id) {
+        return jdbc.queryForObject("select count(*) from refresh_tokens where sessao_id = ?", Integer.class, id);
+    }
+
+    private UUID sessao(Tokens tokens) {
+        return UUID.fromString(decoder.decode(tokens.access()).getClaimAsString("sid"));
+    }
+
+    private void verificarAcesso(Tokens tokens, int codigo) throws Exception {
+        mvc.perform(get("/api/usuarios").header("Authorization", "Bearer " + tokens.access()))
+                .andExpect(status().is(codigo));
+    }
+
+    private int logout(Tokens tokens, String rota) throws Exception {
+        return mvc.perform(post(rota).header("Authorization", "Bearer " + tokens.access()))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions respostaRefresh(Tokens tokens) throws Exception {
+        return mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"refreshToken":"%s"}
+                        """.formatted(tokens.refresh())));
+    }
+
+    private Tokens renovar(Tokens tokens, int codigo) throws Exception {
+        var resposta = respostaRefresh(tokens).andExpect(status().is(codigo));
+        if (codigo != 200) {
+            resposta.andExpect(jsonPath("$.refreshToken").doesNotExist());
+            return null;
+        }
+        return lerTokens(resposta.andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    private Tokens entrar(Usuario usuario) throws Exception {
+        return lerTokens(respostaLogin(usuario).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    private static Tokens lerTokens(String resposta) {
+        return new Tokens(JsonPath.read(resposta, "$.accessToken"), JsonPath.read(resposta, "$.refreshToken"));
+    }
+
+    private record Tokens(String access, String refresh) {}
 
     @Test
     void aplicaTitularidadeERevalidaUsuariosPersistidosEmCadaRequisicao() throws Exception {
@@ -108,11 +333,13 @@ class JwtPostgresIntegrationTest {
     }
 
     private String login(Usuario usuario) throws Exception {
-        String resposta = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+        return "Bearer " + entrar(usuario).access();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions respostaLogin(Usuario usuario) throws Exception {
+        return mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"cpf":"%s","senha":"SenhaFicticia89!"}
-                                """.formatted(usuario.getCpf())))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        return "Bearer " + JsonPath.<String>read(resposta, "$.accessToken");
+                                """.formatted(usuario.getCpf())));
     }
 }

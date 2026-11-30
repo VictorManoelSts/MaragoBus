@@ -59,6 +59,8 @@
               "    pm.expect(dados.expiresIn).to.eql(900);",
               "    pm.expect(dados.accessToken).to.be.a(\"string\");",
               "    pm.collectionVariables.set(\"tokenAluno\", dados.accessToken);",
+              "    pm.expect(dados.refreshToken).to.match(/^[A-Za-z0-9_-]{43}$/);",
+              "    pm.collectionVariables.set(\"refreshAluno\", dados.refreshToken);",
               "});"
             ]
           }
@@ -274,6 +276,408 @@
             "type": "text/javascript",
             "exec": [
               "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login Aluno (outro dispositivo)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cpf\": \"529.982.247-25\",\n  \"senha\": \"SenhaFicticia89!\"\n}"
+        },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Login Aluno\", () => {",
+              "    pm.response.to.have.status(200);",
+              "    const dados = pm.response.json();",
+              "    pm.expect(dados.tokenType).to.eql(\"Bearer\");",
+              "    pm.expect(dados.expiresIn).to.eql(900);",
+              "    pm.expect(dados.accessToken).to.be.a(\"string\");",
+              "    pm.collectionVariables.set(\"tokenOutro\", dados.accessToken);",
+              "    pm.expect(dados.refreshToken).to.match(/^[A-Za-z0-9_-]{43}$/);",
+              "    pm.collectionVariables.set(\"refreshOutro\", dados.refreshToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rotacionar refresh do primeiro dispositivo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/auth/refresh",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"refreshToken\":\"{{refreshAluno}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Refresh rotacionado\", () => {",
+              "  const dados = pm.response.json();",
+              "  pm.expect(dados.refreshToken).to.match(/^[A-Za-z0-9_-]{43}$/);",
+              "  pm.expect(dados.refreshToken).not.to.eql(pm.collectionVariables.get(\"refreshAluno\"));",
+              "  pm.response.to.have.header(\"Cache-Control\", \"no-store\");",
+              "  pm.collectionVariables.set(\"novoRefreshAluno\", dados.refreshToken);",
+              "  pm.collectionVariables.set(\"novoTokenAluno\", dados.accessToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reutilizar refresh consumido",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/auth/refresh",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"refreshToken\":\"{{refreshAluno}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rejeitar refresh sucessor da família revogada",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/auth/refresh",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"refreshToken\":\"{{novoRefreshAluno}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rejeitar JWT da família revogada",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{novoTokenAluno}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/reservas/historico"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Aceitar JWT de outro dispositivo",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{tokenOutro}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/reservas/historico"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Encerrar a sessão do outro dispositivo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{tokenOutro}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/auth/logout"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rejeitar JWT após logout",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{tokenOutro}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/reservas/historico"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rejeitar refresh após logout",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/auth/refresh",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"refreshToken\":\"{{refreshOutro}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Novo login do primeiro dispositivo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cpf\": \"529.982.247-25\",\n  \"senha\": \"SenhaFicticia89!\"\n}"
+        },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Login Aluno\", () => {",
+              "    pm.response.to.have.status(200);",
+              "    const dados = pm.response.json();",
+              "    pm.expect(dados.tokenType).to.eql(\"Bearer\");",
+              "    pm.expect(dados.expiresIn).to.eql(900);",
+              "    pm.expect(dados.accessToken).to.be.a(\"string\");",
+              "    pm.collectionVariables.set(\"tokenAluno\", dados.accessToken);",
+              "    pm.expect(dados.refreshToken).to.match(/^[A-Za-z0-9_-]{43}$/);",
+              "    pm.collectionVariables.set(\"refreshAluno\", dados.refreshToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Novo login do segundo dispositivo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cpf\": \"529.982.247-25\",\n  \"senha\": \"SenhaFicticia89!\"\n}"
+        },
+        "url": "{{baseUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Login Aluno\", () => {",
+              "    pm.response.to.have.status(200);",
+              "    const dados = pm.response.json();",
+              "    pm.expect(dados.tokenType).to.eql(\"Bearer\");",
+              "    pm.expect(dados.expiresIn).to.eql(900);",
+              "    pm.expect(dados.accessToken).to.be.a(\"string\");",
+              "    pm.collectionVariables.set(\"tokenOutro\", dados.accessToken);",
+              "    pm.expect(dados.refreshToken).to.match(/^[A-Za-z0-9_-]{43}$/);",
+              "    pm.collectionVariables.set(\"refreshOutro\", dados.refreshToken);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Encerrar todas as sessões do aluno",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{tokenOutro}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/auth/logout-all"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rejeitar JWT do primeiro dispositivo após logout-all",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{tokenAluno}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/reservas/historico"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rejeitar JWT do segundo dispositivo após logout-all",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{tokenOutro}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/reservas/historico"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+              "for (const chave of [\"tokenAluno\", \"refreshAluno\", \"tokenOutro\", \"refreshOutro\", \"novoRefreshAluno\", \"novoTokenAluno\", \"tokenAdmin\", \"tokenMotorista\"]) {",
+              "  pm.collectionVariables.unset(chave);",
+              "}"
             ]
           }
         }

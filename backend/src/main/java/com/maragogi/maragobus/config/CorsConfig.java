@@ -13,6 +13,8 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -43,6 +45,8 @@ public class CorsConfig {
         };
         AccessDeniedHandler acessoNegado = (request, response, ex) ->
                 erros.resolveException(request, response, null, ex);
+        var refresh = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/refresh");
+        var bearer = new DefaultBearerTokenResolver();
 
         return http.securityMatcher("/api/**")
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -53,8 +57,9 @@ public class CorsConfig {
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(naoAutenticado)
                         .accessDeniedHandler(acessoNegado))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/solicitacoes-cadastro",
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/solicitacoes-cadastro",
                                 "/api/solicitacoes-cadastro/verificar-email").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout", "/api/auth/logout-all").authenticated()
                         .requestMatchers("/api/alunos/me/perfil", "/api/reservas", "/api/reservas/**",
                                 "/api/avisos/aluno", "/api/avisos/*/leitura").hasRole("ALUNO")
                         .requestMatchers("/api/motorista/**").hasRole("MOTORISTA")
@@ -66,6 +71,7 @@ public class CorsConfig {
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth -> oauth.authenticationEntryPoint(naoAutenticado)
                         .accessDeniedHandler(acessoNegado)
+                        .bearerTokenResolver(request -> refresh.matches(request) ? null : bearer.resolve(request))
                         .jwt(jwt -> jwt.decoder(token -> decoder.getObject().decode(token))
                                 .jwtAuthenticationConverter(token -> autenticacao.getObject().autenticar(token))))
                 .build();

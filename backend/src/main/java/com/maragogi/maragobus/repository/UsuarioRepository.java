@@ -28,6 +28,17 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
 
     Optional<Usuario> findByCpf(String cpf);
 
+    @Query("select u.senha from Usuario u where u.cpf = :cpf")
+    Optional<String> buscarHashPorCpf(@Param("cpf") String cpf);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from Usuario u where u.cpf = :cpf")
+    Optional<Usuario> bloquearPorCpf(@Param("cpf") String cpf);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from Usuario u where u.id = :id")
+    Optional<Usuario> bloquearParaAutenticacao(@Param("id") UUID id);
+
     boolean existsByEmail(String email);
 
     boolean existsByCpf(String cpf);

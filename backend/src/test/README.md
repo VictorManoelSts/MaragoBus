@@ -1,6 +1,6 @@
 # Testes com PostgreSQL isolado
 
-## Newman para JWT e permissões
+## Newman para JWT, sessões e permissões
 
 Com Java 21, Docker em execução e Node.js disponíveis, rode na pasta `backend`.
 
@@ -16,7 +16,8 @@ e encerra a API e o container. Use `-ApiPort` para escolher outra porta de loopb
 Os logs do processo local são gravados em `target`.
 
 A coleção faz login para ALUNO, MOTORISTA e ADMIN e consulta uma rota autorizada
-para cada perfil. Também verifica `401` sem token e `403` em operações proibidas.
+para cada perfil. Também verifica `401` sem token, `403` em operações proibidas,
+rotação, revogação por replay, isolamento entre sessões, logout e logout-all.
 As coleções anteriores registram os contratos históricos dos controllers. Use a
 coleção JWT para autenticação no backend atual.
 

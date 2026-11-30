@@ -1,10 +1,14 @@
 package com.maragogi.maragobus.controller;
 
-import com.maragogi.maragobus.config.JwtConfig;
 import com.maragogi.maragobus.security.AutenticacaoService;
+import com.maragogi.maragobus.security.AutenticacaoService.IdentidadeSessao;
+import com.maragogi.maragobus.security.AutenticacaoService.Tokens;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -13,13 +17,44 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
     private final AutenticacaoService autenticacao;
 
-    @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(@RequestBody LoginRequest dados) {
-        String token = autenticacao.login(dados.cpf(), dados.senha());
+    @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Tokens> login(@RequestBody LoginRequest dados) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new LoginResponse(token, "Bearer", JwtConfig.VALIDADE.toSeconds()));
+                .body(autenticacao.login(dados.cpf(), dados.senha()));
     }
 
-    public record LoginRequest(String cpf, String senha) {}
-    public record LoginResponse(String accessToken, String tokenType, long expiresIn) {}
+    @PostMapping(value = "/refresh", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Tokens> refresh(@RequestBody RefreshRequest dados) {
+        var tokens = autenticacao.renovar(dados.refreshToken())
+                .orElseThrow(() -> new BadCredentialsException("Credenciais invalidas."));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(tokens);
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(Authentication autenticado) {
+        var identidade = (IdentidadeSessao) autenticado.getDetails();
+        autenticacao.logout(identidade.usuarioId(), identidade.sessaoId());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/logout-all")
+    public ResponseEntity<Void> logoutAll(Authentication autenticado) {
+        var identidade = (IdentidadeSessao) autenticado.getDetails();
+        autenticacao.logoutAll(identidade.usuarioId());
+        return ResponseEntity.noContent().build();
+    }
+
+    public record LoginRequest(String cpf, String senha) {
+        @Override
+        public String toString() {
+            return "LoginRequest[credenciais omitidas]";
+        }
+    }
+
+    public record RefreshRequest(String refreshToken) {
+        @Override
+        public String toString() {
+            return "RefreshRequest[credenciais omitidas]";
+        }
+    }
 }

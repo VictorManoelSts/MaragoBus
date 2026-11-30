@@ -2,6 +2,8 @@ package com.maragogi.maragobus.security;
 
 import com.maragogi.maragobus.config.JwtConfig;
 import com.maragogi.maragobus.entity.Usuario;
+import com.maragogi.maragobus.entity.SessaoAutenticada;
+import com.maragogi.maragobus.repository.SessaoAutenticadaRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -10,56 +12,126 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 public class AutenticacaoService {
     private final UsuarioRepository usuarios;
+    private final SessaoAutenticadaRepository sessoes;
     private final PasswordEncoder senhas;
     private final JwtEncoder encoder;
     private final String hashAusente;
+    private final SecureRandom aleatorio = new SecureRandom();
 
-    public AutenticacaoService(UsuarioRepository usuarios, PasswordEncoder senhas, JwtEncoder encoder) {
+    public AutenticacaoService(UsuarioRepository usuarios, SessaoAutenticadaRepository sessoes,
+                               PasswordEncoder senhas, JwtEncoder encoder) {
         this.usuarios = usuarios;
+        this.sessoes = sessoes;
         this.senhas = senhas;
         this.encoder = encoder;
         this.hashAusente = senhas.encode(UUID.randomUUID().toString());
     }
 
-    public String login(String cpf, String senha) {
+    @Transactional
+    public Tokens login(String cpf, String senha) {
         String normalizado = cpf == null ? "" : cpf.strip().replace(".", "").replace("-", "");
         if (senha == null || senha.isEmpty() || senha.getBytes(StandardCharsets.UTF_8).length > 72) {
             throw credenciaisInvalidas();
         }
-        Usuario usuario = normalizado.matches("[0-9]{11}") ? usuarios.findByCpf(normalizado).orElse(null) : null;
-        String hash = usuario == null ? hashAusente : usuario.getSenha();
-        if (!senhas.matches(senha, hash) || usuario == null || !usuario.podeAutenticar()) {
+        var hash = normalizado.matches("[0-9]{11}") ? usuarios.buscarHashPorCpf(normalizado) : Optional.<String>empty();
+        if (!senhas.matches(senha, hash.orElse(hashAusente)) || hash.isEmpty()) {
             throw credenciaisInvalidas();
         }
+        Usuario usuario = usuarios.bloquearPorCpf(normalizado)
+                .filter(conta -> conta.podeAutenticar() && hash.get().equals(conta.getSenha()))
+                .orElseThrow(AutenticacaoService::credenciaisInvalidas);
 
-        Instant agora = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant agora = Instant.now();
+        var sessao = new SessaoAutenticada(UUID.randomUUID(), usuario.getId(), agora,
+                agora.plus(SessaoAutenticada.VALIDADE), null);
+        sessoes.criar(sessao);
+        return emitir(sessao, agora);
+    }
+
+    // Retorna vazio para que a transação confirme a revogação antes do HTTP 401.
+    @Transactional
+    public Optional<Tokens> renovar(String refreshToken) {
+        if (refreshToken == null || !refreshToken.matches("[A-Za-z0-9_-]{43}")) {
+            return Optional.empty();
+        }
+        byte[] hash = hash(refreshToken);
+        var usuario = sessoes.usuarioDoToken(hash).flatMap(usuarios::bloquearParaAutenticacao);
+        if (usuario.isEmpty() || !usuario.get().podeAutenticar()) {
+            return Optional.empty();
+        }
+        var token = sessoes.buscarToken(hash);
+        var sessao = token.sessao();
+        Instant agora = Instant.now();
+        if (!sessao.validaEm(agora)) {
+            return Optional.empty();
+        }
+        if (token.consumidoEm() != null) {
+            sessoes.revogar(sessao.id(), sessao.usuarioId(), agora, "REPLAY");
+            return Optional.empty();
+        }
+        sessoes.consumir(hash, agora);
+        return Optional.of(emitir(sessao, agora));
+    }
+
+    @Transactional
+    public void logout(UUID usuarioId, UUID sessaoId) {
+        if (usuarios.bloquearParaAutenticacao(usuarioId).isPresent()) {
+            sessoes.revogar(sessaoId, usuarioId, Instant.now(), "LOGOUT");
+        }
+    }
+
+    @Transactional
+    public void logoutAll(UUID usuarioId) {
+        if (usuarios.bloquearParaAutenticacao(usuarioId).isPresent()) {
+            sessoes.revogarTodas(usuarioId, Instant.now());
+        }
+    }
+
+    private Tokens emitir(SessaoAutenticada sessao, Instant agora) {
+        byte[] bytes = new byte[32];
+        aleatorio.nextBytes(bytes);
+        String refreshToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        sessoes.emitir(hash(refreshToken), sessao.id(), agora);
+
+        Instant emissao = agora.truncatedTo(ChronoUnit.SECONDS);
         var claims = JwtClaimsSet.builder().issuer(JwtConfig.EMISSOR)
-                .subject(usuario.getId().toString()).issuedAt(agora)
-                .expiresAt(agora.plus(JwtConfig.VALIDADE)).build();
-        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .subject(sessao.usuarioId().toString()).claim("sid", sessao.id().toString())
+                .id(UUID.randomUUID().toString()).issuedAt(emissao)
+                .expiresAt(emissao.plus(JwtConfig.VALIDADE)).build();
+        String accessToken = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
                 .getTokenValue();
+        return new Tokens(accessToken, refreshToken, "Bearer", JwtConfig.VALIDADE.toSeconds());
+    }
+
+    private static byte[] hash(String token) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 indisponivel.", ex);
+        }
     }
 
     public UsernamePasswordAuthenticationToken autenticar(Jwt jwt) {
-        UUID id;
-        try {
-            id = UUID.fromString(jwt.getSubject());
-        } catch (IllegalArgumentException | NullPointerException ex) {
-            throw credenciaisInvalidas();
-        }
-        if (!id.toString().equals(jwt.getSubject())) {
-            throw credenciaisInvalidas();
-        }
+        UUID id = uuid(jwt.getSubject());
+        UUID sessaoId = uuid(jwt.getClaimAsString("sid"));
+        sessoes.buscar(sessaoId, id).filter(sessao -> sessao.validaEm(Instant.now()))
+                .orElseThrow(AutenticacaoService::credenciaisInvalidas);
         Usuario usuario = usuarios.findById(id).filter(Usuario::podeAutenticar)
                 .orElseThrow(AutenticacaoService::credenciaisInvalidas);
         Object principal = switch (usuario.getTipoUsuario()) {
@@ -67,8 +139,31 @@ public class AutenticacaoService {
             case MOTORISTA -> new MotoristaAutenticado(id);
             case ADMIN -> new AdministradorAutenticado(id);
         };
-        return UsernamePasswordAuthenticationToken.authenticated(principal, null,
+        var autenticado = UsernamePasswordAuthenticationToken.authenticated(principal, null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + usuario.getTipoUsuario().name())));
+        autenticado.setDetails(new IdentidadeSessao(id, sessaoId));
+        return autenticado;
+    }
+
+    private static UUID uuid(String valor) {
+        try {
+            UUID id = UUID.fromString(valor);
+            if (id.toString().equals(valor)) {
+                return id;
+            }
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            throw credenciaisInvalidas();
+        }
+        throw credenciaisInvalidas();
+    }
+
+    public record IdentidadeSessao(UUID usuarioId, UUID sessaoId) {}
+
+    public record Tokens(String accessToken, String refreshToken, String tokenType, long expiresIn) {
+        @Override
+        public String toString() {
+            return "Tokens[credenciais omitidas]";
+        }
     }
 
     private static BadCredentialsException credenciaisInvalidas() {

@@ -3,6 +3,8 @@ package com.maragogi.maragobus.config;
 import com.maragogi.maragobus.controller.AuthController;
 import com.maragogi.maragobus.controller.CursoController;
 import com.maragogi.maragobus.entity.Usuario;
+import com.maragogi.maragobus.repository.SessaoAutenticadaRepository;
+import com.maragogi.maragobus.entity.SessaoAutenticada;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.repository.UsuarioRepository;
 import com.maragogi.maragobus.security.AutenticacaoService;
@@ -49,6 +51,7 @@ class JwtSecurityTest {
     @Autowired PasswordEncoder senhas;
     @Autowired JwtEncoder encoder;
     @MockitoBean UsuarioRepository usuarios;
+    @MockitoBean SessaoAutenticadaRepository sessoes;
     @MockitoBean CursoService cursos;
 
     @Test
@@ -60,6 +63,7 @@ class JwtSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(header().doesNotExist("Set-Cookie"))
+                .andExpect(jsonPath("$.refreshToken").isString())
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.expiresIn").value(900))
                 .andReturn().getResponse().getContentAsString(), "$.accessToken");
@@ -70,7 +74,8 @@ class JwtSecurityTest {
     void autenticaCpfDeOnzeDigitosJaPersistidoNoCadastroLegado() throws Exception {
         var usuario = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(TipoUsuario.ALUNO)
                 .senha(senhas.encode(SENHA)).build();
-        when(usuarios.findByCpf("12345678901")).thenReturn(Optional.of(usuario));
+        when(usuarios.buscarHashPorCpf("12345678901")).thenReturn(Optional.of(usuario.getSenha()));
+        when(usuarios.bloquearPorCpf("12345678901")).thenReturn(Optional.of(usuario));
         login("123.456.789-01", SENHA).andExpect(status().isOk());
     }
 
@@ -112,11 +117,24 @@ class JwtSecurityTest {
     }
 
     @Test
+    void refreshExigeJsonEIgnoraTokenEmCookieOuParametro() throws Exception {
+        String token = "A".repeat(43);
+        mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .content("refreshToken=" + token))
+                .andExpect(status().isUnsupportedMediaType());
+        mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON).content("{}")
+                        .param("refreshToken", token).cookie(new jakarta.servlet.http.Cookie("refreshToken", token)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist());
+    }
+
+    @Test
     void rejeitaJwtExpiradoAdulteradoAssinadoComOutraChaveOuMalformado() throws Exception {
         Usuario usuario = usuario(TipoUsuario.ADMIN);
         String[] partes = token().split("\\.");
         negarToken(partes[0] + "." + partes[1] + "A." + partes[2]);
         negarToken(assinar(encoder, usuario, Instant.now().minusSeconds(901)));
+        negarToken(assinar(encoder, usuario, Instant.now().minusSeconds(1)));
         byte[] outraChave = new byte[32];
         new SecureRandom().nextBytes(outraChave);
         negarToken(assinar(NimbusJwtEncoder.withSecretKey(new SecretKeySpec(outraChave, "HmacSHA256"))
@@ -147,8 +165,12 @@ class JwtSecurityTest {
     private Usuario usuario(TipoUsuario perfil) {
         var usuario = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(perfil)
                 .senha(senhas.encode(SENHA)).build();
-        when(usuarios.findByCpf(CPF)).thenReturn(Optional.of(usuario));
+        when(usuarios.buscarHashPorCpf(CPF)).thenReturn(Optional.of(usuario.getSenha()));
+        when(usuarios.bloquearPorCpf(CPF)).thenReturn(Optional.of(usuario));
         when(usuarios.findById(usuario.getId())).thenReturn(Optional.of(usuario));
+        when(sessoes.buscar(any(), eq(usuario.getId()))).thenAnswer(chamada -> Optional.of(
+                new SessaoAutenticada(chamada.getArgument(0), usuario.getId(), Instant.now(),
+                        Instant.now().plusSeconds(900), null)));
         return usuario;
     }
 
