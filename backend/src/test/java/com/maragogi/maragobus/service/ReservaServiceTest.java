@@ -582,4 +582,77 @@ class ReservaServiceTest {
         assertEquals(sexta, resposta.dataUtilizacao());
         assertEquals(StatusReserva.CONFIRMADA, resposta.statusReserva());
     }
+
+    @Test void deveManterReservaAtualAs1659ESoExibirProximaConfirmadaApos1700() {
+        LocalDate hoje = LocalDate.of(2026, 10, 12);
+        LocalDate amanha = LocalDate.of(2026, 10, 13);
+        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
+
+        var atual = reservaConfirmada();
+        atual.setDataUtilizacao(hoje);
+        var futura = reservaConfirmada();
+        futura.setDataUtilizacao(amanha);
+
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), hoje, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.of(atual));
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), amanha, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.of(futura));
+
+        var painel1659 = service("2026-10-12T16:59:00").consultarPainel(aluno.getId());
+        assertEquals(atual.getId(), painel1659.reservaAtual().id());
+        assertEquals(amanha, painel1659.proximaReserva().dataUtilizacao());
+
+        var painel1700 = service("2026-10-12T17:00:00").consultarPainel(aluno.getId());
+        assertEquals(atual.getId(), painel1700.reservaAtual().id());
+        assertEquals(amanha, painel1700.proximaReserva().dataUtilizacao());
+        assertEquals(StatusReserva.CONFIRMADA, painel1700.proximaReserva().statusReserva());
+    }
+
+    @Test void deveVirarReferenciaDeDiaUtilNaTransicao235959Para0000() {
+        LocalDate segunda = LocalDate.of(2026, 10, 12);
+        LocalDate terca = LocalDate.of(2026, 10, 13);
+        LocalDate quarta = LocalDate.of(2026, 10, 14);
+        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
+
+        var reservaSegunda = reservaConfirmada();
+        reservaSegunda.setDataUtilizacao(segunda);
+        var reservaTerca = reservaConfirmada();
+        reservaTerca.setDataUtilizacao(terca);
+
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), segunda, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.of(reservaSegunda));
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), terca, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.of(reservaTerca));
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), quarta, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.empty());
+
+        var antesDaVirada = service("2026-10-12T23:59:59").consultarPainel(aluno.getId());
+        assertEquals(reservaSegunda.getId(), antesDaVirada.reservaAtual().id());
+        assertEquals(terca, antesDaVirada.proximaReserva().dataUtilizacao());
+
+        var aposVirada = service("2026-10-13T00:00:00").consultarPainel(aluno.getId());
+        assertEquals(reservaTerca.getId(), aposVirada.reservaAtual().id());
+        assertNull(aposVirada.proximaReserva());
+    }
+
+    @Test void deveIgnorarReservaAtualEmFeriadoEPularFeriadoNaProximaReserva() {
+        LocalDate hojeFeriado = LocalDate.of(2026, 10, 12);
+        LocalDate tercaBloqueada = LocalDate.of(2026, 10, 13);
+        LocalDate quartaUtil = LocalDate.of(2026, 10, 14);
+        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
+        when(datasSemFuncionamento.findDatasAPartirDe(hojeFeriado))
+                .thenReturn(Set.of(hojeFeriado, tercaBloqueada));
+
+        var futuraQuarta = reservaConfirmada();
+        futuraQuarta.setDataUtilizacao(quartaUtil);
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), quartaUtil, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.of(futuraQuarta));
+
+        var painel = service("2026-10-12T18:00:00").consultarPainel(aluno.getId());
+        assertNull(painel.reservaAtual());
+        assertEquals(quartaUtil, painel.proximaReserva().dataUtilizacao());
+        assertEquals(StatusReserva.CONFIRMADA, painel.proximaReserva().statusReserva());
+        verify(reservas, never()).findByAlunoIdAndDataUtilizacaoAndStatusReserva(
+                eq(aluno.getId()), eq(hojeFeriado), any());
+    }
 }
