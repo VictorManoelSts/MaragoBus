@@ -19,6 +19,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -191,5 +194,125 @@ class ListasOperacionaisMotoristaIntegrationTest {
         var paginaNova = consultaService.consultarPassageirosConfirmados(
                 motoristaId, dataUtilizacao, faculdadeNovaId, null, 0, 10);
         assertEquals(0, paginaNova.getTotalElements());
+    }
+
+    private void reservar(Usuario aluno, PontoEmbarque ponto, Faculdade faculdade, StatusReserva status, int minuto) {
+        reservas.save(Reserva.builder()
+                .aluno(aluno).pontoEmbarque(ponto)
+                .pontoEmbarqueNomeSnapshot(ponto.getNome())
+                .faculdadeIdSnapshot(faculdade.getId()).faculdadeNomeSnapshot(faculdade.getNome())
+                .cursoNomeSnapshot("Direito")
+                .dataUtilizacao(dataUtilizacao)
+                .dataHoraReserva(LocalDateTime.of(2026, 10, 14, 7, minuto))
+                .statusReserva(status)
+                .dataHoraCancelamento(status == StatusReserva.CONFIRMADA ? null : LocalDateTime.of(2026, 10, 14, 9, 30))
+                .build());
+    }
+
+    private Usuario novoAluno(String nome, int numero, CursoOfertado oferta, PontoEmbarque ponto) {
+        var aluno = usuarios.save(Usuario.builder().nome(nome).cpf(String.format("%011d", 70000 + numero))
+                .telefone("82999990" + numero).endereco("Rua " + numero).email("aluno" + numero + "@example.com")
+                .senha("hash-teste").tipoUsuario(TipoUsuario.ALUNO).build());
+        perfis.save(PerfilAluno.builder().usuario(aluno).cursoOfertado(oferta).semestreAtual(2)
+                .pontoEmbarquePadrao(ponto).build());
+        return aluno;
+    }
+
+    @Test
+    void deveManterTotaisEPaginacaoCoerentesPorFaculdadeEPontoSemDuplicarNemIncluirCanceladas() {
+        transacao.executeWithoutResult(status -> {
+            var ponto1 = pontos.findById(pontoOriginalId).orElseThrow();
+            var ponto2 = pontos.save(PontoEmbarque.builder().nome("Terminal").build());
+            var facOriginal = faculdades.findById(faculdadeOriginalId).orElseThrow();
+            var facNova = faculdades.findById(faculdadeNovaId).orElseThrow();
+            var ofertaOriginal = perfis.findByUsuarioId(alunoConfirmadoId).orElseThrow().getCursoOfertado();
+            var ofertaNova = ofertas.findById(ofertaNovaId).orElseThrow();
+
+            // Homônima de "Beatriz Costa" no mesmo ponto e faculdade: dois passageiros distintos, nunca fundidos.
+            reservar(novoAluno("Beatriz Costa", 10, ofertaOriginal, ponto1), ponto1, facOriginal, StatusReserva.CONFIRMADA, 1);
+            reservar(novoAluno("Daniel Souza", 11, ofertaNova, ponto1), ponto1, facNova, StatusReserva.CONFIRMADA, 2);
+            reservar(novoAluno("Eva Rocha", 12, ofertaNova, ponto2), ponto2, facNova, StatusReserva.CONFIRMADA, 3);
+            reservar(novoAluno("Fabio Alves", 13, ofertaOriginal, ponto2), ponto2, facOriginal, StatusReserva.CONFIRMADA, 4);
+            // Canceladas (de qualquer causa) não entram em lista nem em total.
+            reservar(novoAluno("Gina Dias", 14, ofertaNova, ponto2), ponto2, facNova, StatusReserva.CANCELADA_POR_SUSPENSAO, 5);
+            reservar(novoAluno("Hugo Lima", 15, ofertaOriginal, ponto1), ponto1, facOriginal, StatusReserva.CANCELADA_PELO_ALUNO, 6);
+        });
+
+        // Confirmadas: Original = 2 (ponto1) + 1 (ponto2) = 3; Nova = 1 (ponto1) + 1 (ponto2) = 2; total = 5.
+        var resumo = consultaService.consultarResumo(motoristaId, dataUtilizacao);
+        assertEquals(5L, resumo.totalReservas());
+        assertEquals(2, resumo.quantidadeFaculdades());
+        var original = resumo.faculdades().stream().filter(f -> f.faculdadeId().equals(faculdadeOriginalId)).findFirst().orElseThrow();
+        var nova = resumo.faculdades().stream().filter(f -> f.faculdadeId().equals(faculdadeNovaId)).findFirst().orElseThrow();
+        assertEquals(3L, original.totalReservas());
+        assertEquals(2L, nova.totalReservas());
+        assertEquals(original.totalReservas(), original.pontosEmbarque().stream().mapToLong(p -> p.totalReservas()).sum());
+        assertEquals(nova.totalReservas(), nova.pontosEmbarque().stream().mapToLong(p -> p.totalReservas()).sum());
+        assertEquals(2L, original.pontosEmbarque().stream().filter(p -> p.pontoEmbarqueId().equals(pontoOriginalId))
+                .findFirst().orElseThrow().totalReservas());
+
+        // Paginação: totalElements idêntico em todas as páginas, sem duplicidade entre páginas, sem canceladas.
+        var vistos = new HashSet<UUID>();
+        var nomes = new ArrayList<String>();
+        for (int pagina = 0; pagina < 3; pagina++) {
+            var resultado = consultaService.consultarPassageirosConfirmados(motoristaId, dataUtilizacao, null, null, pagina, 2);
+            assertEquals(5L, resultado.getTotalElements());
+            assertEquals(3, resultado.getTotalPages());
+            assertEquals(pagina < 2 ? 2 : 1, resultado.getContent().size());
+            resultado.getContent().forEach(p -> {
+                assertTrue(vistos.add(p.reservaId()), "reserva repetida entre páginas: " + p.reservaId());
+                nomes.add(p.alunoNome());
+            });
+        }
+        assertEquals(5, vistos.size());
+        assertFalse(nomes.contains("Gina Dias"));
+        assertFalse(nomes.contains("Hugo Lima"));
+        assertEquals(2, nomes.stream().filter("Beatriz Costa"::equals).count());
+        var alem = consultaService.consultarPassageirosConfirmados(motoristaId, dataUtilizacao, null, null, 3, 2);
+        assertTrue(alem.getContent().isEmpty());
+        assertEquals(5L, alem.getTotalElements());
+
+        // Os totais filtrados da lista batem com os totais do resumo.
+        assertEquals(original.totalReservas(), consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, faculdadeOriginalId, null, 0, 50).getTotalElements());
+        assertEquals(nova.totalReservas(), consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, faculdadeNovaId, null, 0, 50).getTotalElements());
+        assertEquals(2L, consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, faculdadeOriginalId, pontoOriginalId, 0, 50).getTotalElements());
+        List<UUID> ordemPrimeiraConsulta = consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, null, null, 0, 50).getContent().stream().map(p -> p.reservaId()).toList();
+        List<UUID> ordemSegundaConsulta = consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, null, null, 0, 50).getContent().stream().map(p -> p.reservaId()).toList();
+        assertEquals(ordemPrimeiraConsulta, ordemSegundaConsulta);
+    }
+
+    @Test
+    void deveManterReservaConfirmadaSemSnapshotNoGrupoDesconhecidoSemInferirFaculdadePeloPerfilAtual() {
+        // O perfil do aluno ainda aponta para a Faculdade Original, mas a reserva confirmada não tem snapshot.
+        transacao.executeWithoutResult(status -> jdbc.update(
+                "update reservas set faculdade_id_snapshot = null, faculdade_nome_snapshot = null where status_reserva = 'CONFIRMADA'"));
+
+        var resumo = consultaService.consultarResumo(motoristaId, dataUtilizacao);
+        assertEquals(1L, resumo.totalReservas());
+        assertEquals(0, resumo.quantidadeFaculdades());
+        assertNull(resumo.faculdades().getFirst().faculdadeId());
+        assertNull(resumo.faculdades().getFirst().faculdadeNome());
+
+        // A reserva continua listada (total coerente com o resumo), mas nunca é atribuída à faculdade atual do perfil.
+        var todas = consultaService.consultarPassageirosConfirmados(motoristaId, dataUtilizacao, null, null, 0, 10);
+        assertEquals(1L, todas.getTotalElements());
+        assertNull(todas.getContent().getFirst().faculdadeId());
+        assertEquals(0L, consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, faculdadeOriginalId, null, 0, 10).getTotalElements());
+    }
+
+    @Test
+    void naoDeveTratarReservaCanceladaSemSnapshotComoInconsistencia() {
+        transacao.executeWithoutResult(status -> jdbc.update(
+                "update reservas set faculdade_id_snapshot = null, faculdade_nome_snapshot = null where status_reserva <> 'CONFIRMADA'"));
+
+        assertEquals(1L, consultaService.consultarResumo(motoristaId, dataUtilizacao).totalReservas());
+        assertEquals(1L, consultaService.consultarPassageirosConfirmados(
+                motoristaId, dataUtilizacao, null, null, 0, 10).getTotalElements());
     }
 }
