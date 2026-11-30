@@ -54,7 +54,7 @@ public class SolicitacaoCadastroService {
     public ResultadoSolicitacao solicitarCadastro(SolicitacaoCadastroRequest request, String correlationId) {
         String cpfLimpo = limparDigitos(request.cpf());
         if (cpfLimpo.length() != 11) {
-            throw new CpfInvalidoException("CPF deve conter 11 dígitos numéricos.");
+            throw new CpfInvalidoException();
         }
         String emailNormalizado = request.email().trim().toLowerCase();
         String telefoneLimpo = limparDigitos(request.telefone());
