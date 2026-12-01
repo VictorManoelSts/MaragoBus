@@ -6,7 +6,9 @@ Guia da entrega acadêmica de 04/12/2026. Consulte os [contratos HTTP](docs/API_
 
 Use JDK 21 (`java -version`), Docker com daemon em execução e o Maven Wrapper. Execute a API com o perfil `curso-local`, que escuta em `127.0.0.1` e autoriza por padrão as origens locais nas portas 5173 e 5174. A porta HTTP padrão é 8080. Selecione um banco de ensaio e use contas fictícias.
 
-O `docker-compose.yaml` na raiz do repositório sobe somente o PostgreSQL 15. Usa `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` da raiz ou do ambiente, publica a porta 5432 em todas as interfaces e mantém o volume `postgres_data`. Use esse Compose somente em ambiente isolado e se o volume for destinado ao desenvolvimento. Para a apresentação, o comando abaixo cria uma instância separada, sem volume nomeado e com porta restrita ao loopback.
+O `docker-compose.yaml` na raiz do repositório sobe somente o PostgreSQL 15. Usa `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` da raiz ou do ambiente, publica a porta 5432 em todas as interfaces e mantém o volume `postgres_data`. Use esse Compose somente em ambiente isolado e se o volume for destinado ao desenvolvimento. O comando abaixo cria uma instância descartável para validação local, com porta restrita ao loopback.
+
+Para a apresentação da Aula 11, use o [roteiro de Docker Compose com PostgreSQL persistente](docs/APRESENTACAO_DOCKER.md). O roteiro descartável desta seção continua disponível para a validação local da API.
 
 Na pasta `backend`, no PowerShell:
 
