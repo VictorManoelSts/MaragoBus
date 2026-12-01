@@ -394,7 +394,8 @@ public class ReservaService {
             return reservaRepository.findByAlunoIdAndDataUtilizacaoAndStatusReserva(alunoId, data, StatusReserva.CONFIRMADA)
                     .orElse(null);
         } catch (IncorrectResultSizeDataAccessException e) {
-            log.error("Reservas confirmadas duplicadas para aluno {} e data {}", alunoId, data, e);
+            log.error("Reservas confirmadas duplicadas [quantidadeEsperada={}, quantidadeEncontrada={}]",
+                    e.getExpectedSize(), e.getActualSize());
             throw new RegraNegocioException("Inconsistência: mais de uma reserva confirmada para o aluno e a data.");
         }
     }

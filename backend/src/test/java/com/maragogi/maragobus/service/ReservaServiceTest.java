@@ -16,6 +16,8 @@ import org.junit.jupiter.params.provider.*;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.validation.beanvalidation.MethodValidationInterceptor;
 import java.time.*;
 import java.util.*;
@@ -501,13 +503,19 @@ class ReservaServiceTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void deveRejeitarDuplicidadeConfirmadaNoPainel(boolean futura) {
+    @ExtendWith(OutputCaptureExtension.class)
+    void deveRejeitarDuplicidadeConfirmadaNoPainel(boolean futura, CapturedOutput logs) {
         when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
         if (futura) when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), data, StatusReserva.CONFIRMADA)).thenReturn(Optional.empty());
         when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), futura ? data.plusDays(1) : data, StatusReserva.CONFIRMADA))
-                .thenThrow(new org.springframework.dao.IncorrectResultSizeDataAccessException(1, 2));
+                .thenThrow(new org.springframework.dao.IncorrectResultSizeDataAccessException("CPF ficticio=11122233300", 1, 2));
         assertThrows(RegraNegocioException.class, () -> service("2026-10-12T18:00:00").consultarPainel(aluno.getId()));
         semPersistencia();
+        assertTrue(logs.getAll().contains("Reservas confirmadas duplicadas"));
+        assertFalse(logs.getAll().contains(aluno.getId().toString()));
+        assertFalse(logs.getAll().contains(data.toString()));
+        assertFalse(logs.getAll().contains(data.plusDays(1).toString()));
+        assertFalse(logs.getAll().contains("11122233300"));
     }
 
     @Test void deveValidarAlunoObrigatorioNoPainel() {

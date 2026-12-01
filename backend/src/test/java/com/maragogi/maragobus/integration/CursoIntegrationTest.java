@@ -15,8 +15,11 @@ import com.maragogi.maragobus.service.CursoService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -33,7 +36,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.jpa.properties.hibernate.jdbc.log.errors=false")
 @Import(PostgresTestConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CursoIntegrationTest {
@@ -89,7 +92,8 @@ class CursoIntegrationTest {
     }
 
     @Test
-    void postgresImpedeNomeDuplicadoMesmoQuandoOCursoEstaInativo() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void postgresImpedeNomeDuplicadoMesmoQuandoOCursoEstaInativo(CapturedOutput logs) {
         String nomeUnico = "Curso fictício único " + UUID.randomUUID();
         novaTransacao().executeWithoutResult(status ->
                 repositorio.saveAndFlush(Curso.builder().nome(nomeUnico).ativo(false).build()));
@@ -99,6 +103,7 @@ class CursoIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .rootCause()
                 .isInstanceOfSatisfying(SQLException.class, erro -> assertThat(erro.getSQLState()).isEqualTo("23505"));
+        assertThat(logs.getAll()).doesNotContain(nomeUnico, "duplicate key value", "cursos_nome_key");
     }
 
     @Test

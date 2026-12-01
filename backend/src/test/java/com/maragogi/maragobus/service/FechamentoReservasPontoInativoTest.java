@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -15,6 +17,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(MockitoExtension.class)
 class FechamentoReservasPontoInativoTest {
@@ -28,7 +32,8 @@ class FechamentoReservasPontoInativoTest {
     }
 
     @Test
-    void deveProcessarCandidatasAPartirDoCorteMesmoSeUmaFalhar() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void deveProcessarCandidatasAPartirDoCorteMesmoSeUmaFalhar(CapturedOutput logs) {
         var agora = LocalDateTime.parse("2026-10-14T11:00:00");
         var primeira = candidata();
         var segunda = candidata();
@@ -38,7 +43,7 @@ class FechamentoReservasPontoInativoTest {
         UUID segundaReserva = segunda.getReservaId();
         when(reservas.buscarParaFechamentoPorPontoInativo(agora.toLocalDate(), StatusReserva.CONFIRMADA))
                 .thenReturn(List.of(primeira, segunda));
-        doThrow(new IllegalStateException("Falha na gravação"))
+        doThrow(new IllegalStateException("Falha na gravação: pessoa@example.test"))
                 .when(reservaService).cancelarPorPontoInativo(primeiroAluno, primeiraReserva);
 
         fechamento(agora).executar();
@@ -46,6 +51,10 @@ class FechamentoReservasPontoInativoTest {
         var ordem = inOrder(reservaService);
         ordem.verify(reservaService).cancelarPorPontoInativo(primeiroAluno, primeiraReserva);
         ordem.verify(reservaService).cancelarPorPontoInativo(segundoAluno, segundaReserva);
+        assertTrue(logs.getAll().contains("IllegalStateException"));
+        assertFalse(logs.getAll().contains(primeiraReserva.toString()));
+        assertFalse(logs.getAll().contains(primeiroAluno.toString()));
+        assertFalse(logs.getAll().contains("pessoa@example.test"));
     }
 
 

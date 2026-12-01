@@ -41,7 +41,8 @@ public class FechamentoReservasPontoInativo {
             try {
                 reservaService.cancelarPorPontoInativo(candidata.getAlunoId(), candidata.getReservaId());
             } catch (RuntimeException e) {
-                log.error("Falha ao fechar reserva {} com ponto inativo", candidata.getReservaId(), e);
+                log.error("Falha ao fechar reserva com ponto inativo [tipo={}]",
+                        e.getClass().getSimpleName());
             }
         }
     }
