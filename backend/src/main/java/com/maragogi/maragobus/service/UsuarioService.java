@@ -12,8 +12,6 @@ import com.maragogi.maragobus.exception.CpfInvalidoException;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.UsuarioRepository;
-import com.maragogi.maragobus.repository.CursoOfertadoRepository;
-import com.maragogi.maragobus.repository.PontoEmbarqueRepository;
 import com.maragogi.maragobus.repository.PerfilAlunoRepository;
 import com.maragogi.maragobus.validation.ValidadorCpf;
 import com.maragogi.maragobus.validation.ValidadorSenha;
@@ -35,21 +33,18 @@ public class UsuarioService {
 
     private final UsuarioRepository usuarioRepository;
     private final PasswordEncoder passwordEncoder;
-    private final CursoOfertadoRepository cursoOfertadoRepository;
-    private final PontoEmbarqueRepository pontoEmbarqueRepository;
+    private final CatalogoAcademicoCadastro catalogoAcademico;
     private final PerfilAlunoRepository perfilAlunoRepository;
 
     public UsuarioService(
             UsuarioRepository usuarioRepository,
             PasswordEncoder passwordEncoder,
-            CursoOfertadoRepository cursoOfertadoRepository,
-            PontoEmbarqueRepository pontoEmbarqueRepository,
+            CatalogoAcademicoCadastro catalogoAcademico,
             PerfilAlunoRepository perfilAlunoRepository
     ) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
-        this.cursoOfertadoRepository = cursoOfertadoRepository;
-        this.pontoEmbarqueRepository = pontoEmbarqueRepository;
+        this.catalogoAcademico = catalogoAcademico;
         this.perfilAlunoRepository = perfilAlunoRepository;
     }
 
@@ -74,23 +69,14 @@ public class UsuarioService {
         }
 
         Usuario usuario = criarUsuario(dados.dadosPessoais(), TipoUsuario.ALUNO);
-        var cursoOfertado = cursoOfertadoRepository.findById(dados.cursoOfertadoId())
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Curso ofertado não encontrado."));
-        if (!cursoOfertado.isAtivo()) {
-            throw new RegraNegocioException("O curso ofertado está inativo.");
-        }
-        if (!cursoOfertado.getCurso().isAtivo()) {
-            throw new RegraNegocioException("O curso está inativo.");
-        }
-        if (!cursoOfertado.getFaculdade().isAtivo()) {
-            throw new RegraNegocioException("A faculdade está inativa.");
-        }
+        Usuario usuarioSalvo = salvarAlunoComPerfil(
+                usuario, dados.cursoOfertadoId(), dados.semestreAtual(), dados.pontoEmbarquePadraoId());
+        return converterParaResponse(usuarioSalvo);
+    }
 
-        var pontoEmbarque = pontoEmbarqueRepository.findById(dados.pontoEmbarquePadraoId())
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Ponto de embarque não encontrado."));
-        if (!pontoEmbarque.isAtivo()) {
-            throw new RegraNegocioException("O ponto de embarque está inativo.");
-        }
+    Usuario salvarAlunoComPerfil(Usuario usuario, UUID cursoOfertadoId, int semestreAtual, UUID pontoEmbarquePadraoId) {
+        var cursoOfertado = catalogoAcademico.buscarOfertaAtiva(cursoOfertadoId);
+        var pontoEmbarque = catalogoAcademico.buscarPontoAtivo(pontoEmbarquePadraoId);
 
         Usuario usuarioSalvo = usuarioRepository.save(usuario);
         if (perfilAlunoRepository.existsByUsuarioId(usuarioSalvo.getId())) {
@@ -99,11 +85,11 @@ public class UsuarioService {
         PerfilAluno perfil = new PerfilAluno();
         perfil.setUsuario(usuarioSalvo);
         perfil.setCursoOfertado(cursoOfertado);
-        perfil.setSemestreAtual(dados.semestreAtual());
+        perfil.setSemestreAtual(semestreAtual);
         perfil.setPontoEmbarquePadrao(pontoEmbarque);
         perfilAlunoRepository.save(perfil);
 
-        return converterParaResponse(usuarioSalvo);
+        return usuarioSalvo;
     }
 
     // A autorização de quem pode chamar este fluxo será aplicada na futura camada de segurança.

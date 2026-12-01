@@ -315,8 +315,10 @@ class JwtPostgresIntegrationTest {
 
     private void verificarAutoriaDaAprovacao(Usuario aluno, Usuario admin,
                                             String tokenAluno, String tokenAdmin) throws Exception {
+        var catalogo = CatalogoCadastroFixture.criar(jdbc);
         var cadastro = cadastros.solicitarCadastro(new SolicitacaoCadastroRequest("Pessoa ficticia",
-                "12345678901", "82911111111", "Centro", "cadastro@example.test", "SenhaFicticia89!"), null);
+                "27182818205", "82911111111", "Centro", "cadastro@example.test", "SenhaFicticia89!",
+                catalogo.ofertaId(), 2, catalogo.pontoId()), null);
         var mensagem = outbox.findByDestinatarioIgnoreCaseOrderByCriadoEmAsc(cadastro.email()).getFirst();
         cadastros.verificarEmail(protecaoEmail.abrir(mensagem.getPayloadSeguro(), mensagem.getTipoTemplate(),
                 mensagem.getDestinatario(), mensagem.getCorrelationId()));

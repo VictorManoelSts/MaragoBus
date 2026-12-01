@@ -2,15 +2,21 @@ package com.maragogi.maragobus.controller;
 
 import com.maragogi.maragobus.dto.cadastro.DecisaoSolicitacaoCadastroRequest;
 import com.maragogi.maragobus.dto.cadastro.ReemissaoVerificacaoRequest;
+import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroAdminResponse;
 import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroRequest;
 import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroResponse;
+import com.maragogi.maragobus.enums.StatusSolicitacaoCadastro;
 import com.maragogi.maragobus.exception.GlobalExceptionHandler;
 import com.maragogi.maragobus.service.SolicitacaoCadastroService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
@@ -22,6 +28,18 @@ import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 public class SolicitacaoCadastroController {
 
     private final SolicitacaoCadastroService service;
+
+    @GetMapping
+    public PagedModel<SolicitacaoCadastroAdminResponse> consultarFila(
+            Authentication autenticacao,
+            @RequestParam(defaultValue = "AGUARDANDO_APROVACAO") StatusSolicitacaoCadastro status,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
+        if ((long) page * size > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A página solicitada excede o limite suportado.");
+        }
+        return new PagedModel<>(service.consultarFila(adminId(autenticacao), status, page, size));
+    }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

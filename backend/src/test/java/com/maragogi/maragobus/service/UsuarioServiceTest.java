@@ -23,7 +23,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.Arguments;
 import com.maragogi.maragobus.config.PasswordConfig;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.junit.jupiter.api.BeforeEach;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -356,8 +356,8 @@ class UsuarioServiceTest {
     @MethodSource("senhasNoLimite")
     void deveCadastrarEAlterarComBCryptRealNoLimiteDeBytes(String senha) {
         var encoder = new PasswordConfig().passwordEncoder();
-        var service = new UsuarioService(usuarioRepository, encoder, cursoOfertadoRepository,
-                pontoEmbarqueRepository, perfilAlunoRepository);
+        var service = new UsuarioService(usuarioRepository, encoder,
+                new CatalogoAcademicoCadastro(cursoOfertadoRepository, pontoEmbarqueRepository), perfilAlunoRepository);
         configurarDadosAcademicos();
         var id = UUID.randomUUID();
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacao -> {
@@ -417,8 +417,13 @@ class UsuarioServiceTest {
         when(pontoEmbarqueRepository.findById(PONTO_EMBARQUE_ID)).thenReturn(Optional.of(ponto));
     }
 
-    @InjectMocks
     private UsuarioService usuarioService;
+
+    @BeforeEach
+    void criarService() {
+        usuarioService = new UsuarioService(usuarioRepository, passwordEncoder,
+                new CatalogoAcademicoCadastro(cursoOfertadoRepository, pontoEmbarqueRepository), perfilAlunoRepository);
+    }
 
     @Test
     void deveCadastrarUsuarioComSucesso() {

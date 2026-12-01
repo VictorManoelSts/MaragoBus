@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.service;
 
+import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroAdminResponse;
 import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroRequest;
 import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroResponse;
 import com.maragogi.maragobus.entity.SolicitacaoCadastro;
@@ -12,13 +13,20 @@ import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.SolicitacaoCadastroRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
+import com.maragogi.maragobus.validation.ValidadorCpf;
+import com.maragogi.maragobus.validation.ValidadorSenha;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.validation.annotation.Validated;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -35,6 +43,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 @Service
+@Validated
 @RequiredArgsConstructor
 public class SolicitacaoCadastroService {
 
@@ -54,6 +63,8 @@ public class SolicitacaoCadastroService {
 
     private final SolicitacaoCadastroRepository solicitacaoRepository;
     private final UsuarioRepository usuarioRepository;
+    private final UsuarioService usuarioService;
+    private final CatalogoAcademicoCadastro catalogoAcademico;
     private final EmailOutboxService emailOutboxService;
     private final ProtecaoEmailAcaoConta protecaoEmail;
     private final AuditoriaAdministrativaService auditoriaService;
@@ -90,11 +101,12 @@ public class SolicitacaoCadastroService {
     }
 
     @Transactional
-    public SolicitacaoCadastroResponse solicitarCadastro(SolicitacaoCadastroRequest request, String correlationId) {
+    public SolicitacaoCadastroResponse solicitarCadastro(@Valid @NotNull SolicitacaoCadastroRequest request, String correlationId) {
         String cpfLimpo = limparDigitos(request.cpf());
-        if (cpfLimpo.length() != 11) {
+        if (!ValidadorCpf.ehValido(cpfLimpo)) {
             throw new CpfInvalidoException();
         }
+        ValidadorSenha.validar(request.senha());
         String emailNormalizado = EmailOutboxService.normalizarDestinatario(request.email());
         String telefoneLimpo = limparDigitos(request.telefone());
 
@@ -115,6 +127,9 @@ public class SolicitacaoCadastroService {
             throw new RegraNegocioException("Já existe cadastro ou solicitação em andamento para este e-mail.");
         }
 
+        catalogoAcademico.buscarOfertaAtiva(request.cursoOfertadoId());
+        catalogoAcademico.buscarPontoAtivo(request.pontoEmbarquePadraoId());
+
         protecaoEmail.exigirConfiguracao();
         String tokenBruto = gerarTokenSeguro();
         String tokenHash = sha256Hex(tokenBruto);
@@ -126,6 +141,9 @@ public class SolicitacaoCadastroService {
                 .endereco(request.endereco().trim())
                 .email(emailNormalizado)
                 .senhaHash(passwordEncoder.encode(request.senha()))
+                .cursoOfertadoId(request.cursoOfertadoId())
+                .semestreAtual(request.semestreAtual())
+                .pontoEmbarquePadraoId(request.pontoEmbarquePadraoId())
                 .status(StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL)
                 .tokenVerificacaoHash(tokenHash)
                 .tokenExpiraEm(agora.plus(VALIDADE_TOKEN_VERIFICACAO))
@@ -267,6 +285,13 @@ public class SolicitacaoCadastroService {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
+    @Transactional(readOnly = true)
+    public Page<SolicitacaoCadastroAdminResponse> consultarFila(
+            UUID administradorId, StatusSolicitacaoCadastro status, int pagina, int tamanho) {
+        exigirAdministrador(administradorId);
+        return solicitacaoRepository.findByStatusOrderByCriadoEmAscIdAsc(status, PageRequest.of(pagina, tamanho));
+    }
+
     public SolicitacaoCadastroResponse aprovar(UUID solicitacaoId, UUID adminId, String motivo, String correlationId) {
         return this.<SolicitacaoCadastroResponse>commitarEDepoisFalhar(() -> aprovarNaTransacao(solicitacaoId, adminId, motivo, correlationId));
     }
@@ -274,7 +299,7 @@ public class SolicitacaoCadastroService {
     private Desfecho<SolicitacaoCadastroResponse> aprovarNaTransacao(
             UUID solicitacaoId, UUID adminId, String motivo, String correlationId) {
         exigirAdministrador(adminId);
-        var solicitacao = buscarSolicitacaoOuFalhar(solicitacaoId);
+        var solicitacao = bloquearSolicitacaoOuFalhar(solicitacaoId);
         Instant agora = agora();
 
         if (solicitacao.getStatus() == StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL) {
@@ -285,6 +310,14 @@ public class SolicitacaoCadastroService {
         }
         if (solicitacao.getStatus() != StatusSolicitacaoCadastro.AGUARDANDO_APROVACAO) {
             throw new RegraNegocioException("Apenas solicitações aguardando aprovação podem ser aprovadas.");
+        }
+
+        if (solicitacao.getEmailVerificadoEm() == null) {
+            throw new RegraNegocioException("Não é possível aprovar solicitação sem e-mail verificado.");
+        }
+        if (solicitacao.getCursoOfertadoId() == null || solicitacao.getSemestreAtual() == null
+                || solicitacao.getPontoEmbarquePadraoId() == null) {
+            throw new RegraNegocioException("A solicitação precisa de dados acadêmicos completos para ser aprovada.");
         }
 
         if (usuarioRepository.existsByCpf(solicitacao.getCpf())
@@ -304,7 +337,8 @@ public class SolicitacaoCadastroService {
                 .tipoUsuario(TipoUsuario.ALUNO)
                 .build();
 
-        var usuarioSalvo = usuarioRepository.saveAndFlush(novoUsuario);
+        var usuarioSalvo = usuarioService.salvarAlunoComPerfil(novoUsuario,
+                solicitacao.getCursoOfertadoId(), solicitacao.getSemestreAtual(), solicitacao.getPontoEmbarquePadraoId());
 
         solicitacao.setStatus(StatusSolicitacaoCadastro.APROVADA);
         solicitacao.setDecididoEm(agora);
@@ -337,7 +371,7 @@ public class SolicitacaoCadastroService {
     @Transactional
     public SolicitacaoCadastroResponse rejeitar(UUID solicitacaoId, UUID adminId, String motivo, String correlationId) {
         exigirAdministrador(adminId);
-        var solicitacao = buscarSolicitacaoOuFalhar(solicitacaoId);
+        var solicitacao = bloquearSolicitacaoOuFalhar(solicitacaoId);
 
         if (solicitacao.getStatus() != StatusSolicitacaoCadastro.AGUARDANDO_APROVACAO
                 && solicitacao.getStatus() != StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL) {
@@ -380,8 +414,8 @@ public class SolicitacaoCadastroService {
         }
     }
 
-    private SolicitacaoCadastro buscarSolicitacaoOuFalhar(UUID id) {
-        return solicitacaoRepository.findById(id)
+    private SolicitacaoCadastro bloquearSolicitacaoOuFalhar(UUID id) {
+        return solicitacaoRepository.bloquearPorId(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Solicitação de cadastro não encontrada."));
     }
 

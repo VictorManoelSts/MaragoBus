@@ -16,6 +16,9 @@ public record SolicitacaoCadastroResponse(
         Instant emailVerificadoEm,
         Instant decididoEm,
         String motivoDecisao,
+        UUID cursoOfertadoId,
+        Integer semestreAtual,
+        UUID pontoEmbarquePadraoId,
         UUID usuarioCriadoId
 ) {
     public static SolicitacaoCadastroResponse de(SolicitacaoCadastro s) {
@@ -29,6 +32,9 @@ public record SolicitacaoCadastroResponse(
                 s.getEmailVerificadoEm(),
                 s.getDecididoEm(),
                 s.getMotivoDecisao(),
+                s.getCursoOfertadoId(),
+                s.getSemestreAtual(),
+                s.getPontoEmbarquePadraoId(),
                 s.getUsuarioCriadoId()
         );
     }

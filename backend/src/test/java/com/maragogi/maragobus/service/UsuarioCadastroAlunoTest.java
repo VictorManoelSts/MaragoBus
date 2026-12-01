@@ -15,7 +15,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.mockito.InjectMocks;
+import org.junit.jupiter.api.BeforeEach;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -35,7 +35,13 @@ class UsuarioCadastroAlunoTest {
     @Mock private CursoOfertadoRepository cursoOfertadoRepository;
     @Mock private PontoEmbarqueRepository pontoEmbarqueRepository;
     @Mock private PerfilAlunoRepository perfilAlunoRepository;
-    @InjectMocks private UsuarioService service;
+    private UsuarioService service;
+
+    @BeforeEach
+    void criarService() {
+        service = new UsuarioService(usuarioRepository, passwordEncoder,
+                new CatalogoAcademicoCadastro(cursoOfertadoRepository, pontoEmbarqueRepository), perfilAlunoRepository);
+    }
 
     private final UUID cursoId = UUID.randomUUID();
     private final UUID pontoId = UUID.randomUUID();

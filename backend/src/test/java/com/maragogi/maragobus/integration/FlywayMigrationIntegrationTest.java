@@ -108,6 +108,44 @@ class FlywayMigrationIntegrationTest {
     }
 
     @Test
+    void devePreservarSolicitacaoAnteriorSemPreencherDadosAcademicos() throws Exception {
+        jdbc.execute("CREATE DATABASE maragobus_cadastro_legado_test");
+        String url = POSTGRES.getJdbcUrl().replace("/maragobus_flyway_test", "/maragobus_cadastro_legado_test");
+        var configuracao = Flyway.configure()
+                .dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
+                .locations("classpath:db/migration");
+        configuracao.target("1.11").load().migrate();
+
+        UUID id = UUID.randomUUID();
+        try (var conn = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+             var st = conn.prepareStatement("""
+                     INSERT INTO solicitacoes_cadastro (id, nome, cpf, telefone, endereco, email, senha_hash,
+                         status, expira_em, criado_em)
+                     VALUES (?, 'Aluno Legado', '12345678901', '82999998888', 'Centro', 'cadastro@legado.test',
+                         'hash', 'PENDENTE_VERIFICACAO_EMAIL', now() + interval '30 days', now())
+                     """)) {
+            st.setObject(1, id);
+            st.executeUpdate();
+        }
+
+        assertEquals(1, configuracao.target("1.12").load().migrate().migrationsExecuted);
+        try (var conn = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+             var st = conn.prepareStatement("""
+                     SELECT status, curso_ofertado_id, semestre_atual, ponto_embarque_padrao_id
+                       FROM solicitacoes_cadastro WHERE id = ?
+                     """)) {
+            st.setObject(1, id);
+            try (var resultado = st.executeQuery()) {
+                assertTrue(resultado.next());
+                assertEquals("PENDENTE_VERIFICACAO_EMAIL", resultado.getString("status"));
+                assertNull(resultado.getObject("curso_ofertado_id"));
+                assertNull(resultado.getObject("semestre_atual"));
+                assertNull(resultado.getObject("ponto_embarque_padrao_id"));
+            }
+        }
+    }
+
+    @Test
     void deveMigrarBancoLegadoSanitizadoPreservandoDadosESemInventarDataFato() throws Exception {
         jdbc.execute("CREATE DATABASE maragobus_legado_test");
         String urlLegado = POSTGRES.getJdbcUrl().replace("maragobus_flyway_test", "maragobus_legado_test");
@@ -153,7 +191,7 @@ class FlywayMigrationIntegrationTest {
                 .load()
                 .migrate();
 
-        assertEquals(11, resultado.migrationsExecuted);
+        assertEquals(12, resultado.migrationsExecuted);
 
         try (var conn = DriverManager.getConnection(urlLegado, POSTGRES.getUsername(), POSTGRES.getPassword());
              var st = conn.createStatement()) {

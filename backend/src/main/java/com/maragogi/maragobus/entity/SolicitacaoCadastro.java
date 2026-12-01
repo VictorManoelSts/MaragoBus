@@ -38,6 +38,15 @@ public class SolicitacaoCadastro {
     @Column(name = "senha_hash", nullable = false, length = 254)
     private String senhaHash;
 
+    @Column(name = "curso_ofertado_id")
+    private UUID cursoOfertadoId;
+
+    @Column(name = "semestre_atual")
+    private Integer semestreAtual;
+
+    @Column(name = "ponto_embarque_padrao_id")
+    private UUID pontoEmbarquePadraoId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 35)
     private StatusSolicitacaoCadastro status;
