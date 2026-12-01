@@ -38,7 +38,7 @@ public class Usuario {
     @Column(nullable = false, unique = true, length = 256)
     private String email;
 
-    @Column(nullable = false, length = 254)
+    @Column(length = 254)
     private String senha;
 
     @JsonIgnore

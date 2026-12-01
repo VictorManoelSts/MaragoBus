@@ -2,20 +2,20 @@ package com.maragogi.maragobus.service;
 
 import com.maragogi.maragobus.dto.usuario.AlteracaoSenhaRequest;
 import com.maragogi.maragobus.dto.usuario.AtualizacaoUsuarioRequest;
-import com.maragogi.maragobus.dto.usuario.CadastroUsuarioRequest;
 import com.maragogi.maragobus.dto.usuario.CadastroAlunoRequest;
+import com.maragogi.maragobus.dto.usuario.CadastroUsuarioRequest;
+import com.maragogi.maragobus.dto.usuario.CadastroUsuarioSemSenhaRequest;
 import com.maragogi.maragobus.dto.usuario.UsuarioResponse;
-import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.entity.PerfilAluno;
+import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.exception.CpfInvalidoException;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
-import com.maragogi.maragobus.repository.UsuarioRepository;
 import com.maragogi.maragobus.repository.PerfilAlunoRepository;
+import com.maragogi.maragobus.repository.UsuarioRepository;
 import com.maragogi.maragobus.validation.ValidadorCpf;
 import com.maragogi.maragobus.validation.ValidadorSenha;
-
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -74,6 +74,26 @@ public class UsuarioService {
         return converterParaResponse(usuarioSalvo);
     }
 
+    @Transactional
+    public UsuarioResponse cadastrarAlunoPendenteAtivacao(
+            @Valid @NotNull CadastroUsuarioSemSenhaRequest dadosPessoais,
+            UUID cursoOfertadoId,
+            Integer semestreAtual,
+            UUID pontoEmbarquePadraoId
+    ) {
+        if (cursoOfertadoId == null || pontoEmbarquePadraoId == null) {
+            throw new RegraNegocioException("Os dados pessoais, o curso ofertado e o ponto de embarque são obrigatórios.");
+        }
+        if (semestreAtual == null || semestreAtual <= 0) {
+            throw new RegraNegocioException("O semestre atual deve ser um número positivo.");
+        }
+
+        Usuario usuario = criarUsuarioSemSenha(dadosPessoais, TipoUsuario.ALUNO);
+        Usuario usuarioSalvo = salvarAlunoComPerfil(
+                usuario, cursoOfertadoId, semestreAtual, pontoEmbarquePadraoId);
+        return converterParaResponse(usuarioSalvo);
+    }
+
     Usuario salvarAlunoComPerfil(Usuario usuario, UUID cursoOfertadoId, int semestreAtual, UUID pontoEmbarquePadraoId) {
         var cursoOfertado = catalogoAcademico.buscarOfertaAtiva(cursoOfertadoId);
         var pontoEmbarque = catalogoAcademico.buscarPontoAtivo(pontoEmbarquePadraoId);
@@ -106,8 +126,20 @@ public class UsuarioService {
         return converterParaResponse(usuarioRepository.save(criarUsuario(dados, tipoUsuario)));
     }
 
-    private Usuario criarUsuario(CadastroUsuarioRequest dados, TipoUsuario tipoUsuario) {
+    @Transactional
+    public UsuarioResponse cadastrarAdministrativoPendenteAtivacao(
+            @Valid @NotNull CadastroUsuarioSemSenhaRequest dados,
+            TipoUsuario tipoUsuario
+    ) {
+        if (tipoUsuario != TipoUsuario.MOTORISTA && tipoUsuario != TipoUsuario.ADMIN) {
+            throw new RegraNegocioException(
+                    "O cadastro administrativo permite apenas MOTORISTA ou ADMIN."
+            );
+        }
+        return converterParaResponse(usuarioRepository.save(criarUsuarioSemSenha(dados, tipoUsuario)));
+    }
 
+    private Usuario criarUsuario(CadastroUsuarioRequest dados, TipoUsuario tipoUsuario) {
         String email = dados.email()
                 .trim()
                 .toLowerCase(Locale.ROOT);
@@ -147,6 +179,43 @@ public class UsuarioService {
 
         return usuario;
     }
+
+    private Usuario criarUsuarioSemSenha(CadastroUsuarioSemSenhaRequest dados, TipoUsuario tipoUsuario) {
+        String email = dados.email()
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        String cpf = dados.cpf();
+
+        validarCpf(cpf);
+
+        if (usuarioRepository.existsByEmail(email)) {
+            throw new RegraNegocioException(
+                    "Já existe um usuário com este e-mail."
+            );
+        }
+
+        if (usuarioRepository.existsByCpf(cpf)) {
+            throw new RegraNegocioException(
+                    "Já existe um usuário com este CPF."
+            );
+        }
+
+        Usuario usuario = new Usuario();
+
+        usuario.setNome(dados.nome().trim());
+        usuario.setCpf(cpf);
+        atualizarContato(usuario, dados.telefone(), dados.endereco());
+        usuario.setFoto(dados.foto());
+        usuario.setEmail(email);
+        usuario.setSenha(null);
+        usuario.setTipoUsuario(tipoUsuario);
+        usuario.setAtivo(true);
+        usuario.setAtivacaoPendente(true);
+
+        return usuario;
+    }
+
     private void validarCpf(String cpf) {
         if (!ValidadorCpf.ehValido(cpf)) {
             throw new CpfInvalidoException();
@@ -186,6 +255,7 @@ public class UsuarioService {
                         )
                 );
     }
+
     @Transactional
     public UsuarioResponse atualizarDados(
             UUID id,
@@ -229,6 +299,7 @@ public class UsuarioService {
         Usuario usuario = buscarPorId(id);
         usuario.setAtivo(true);
     }
+
     @Transactional
     public void alterarSenha(
             UUID id,
@@ -236,7 +307,7 @@ public class UsuarioService {
     ) {
         Usuario usuario = buscarPorId(id);
 
-        if (!passwordEncoder.matches(
+        if (usuario.getSenha() == null || !passwordEncoder.matches(
                 dados.senhaAtual(),
                 usuario.getSenha()
         )) {
@@ -248,10 +319,15 @@ public class UsuarioService {
         substituirSenha(usuario, dados.novaSenha());
     }
 
+    void definirSenhaInicial(Usuario usuario, String novaSenha) {
+        ValidadorSenha.validar(novaSenha);
+        usuario.setSenha(passwordEncoder.encode(novaSenha));
+    }
+
     void substituirSenha(Usuario usuario, String novaSenha) {
         ValidadorSenha.validar(novaSenha);
 
-        if (passwordEncoder.matches(
+        if (usuario.getSenha() != null && passwordEncoder.matches(
                 novaSenha,
                 usuario.getSenha()
         )) {
