@@ -1,6 +1,6 @@
 package com.maragogi.maragobus.controller;
 
-import com.maragogi.maragobus.dto.usuario.CadastroUsuarioAdminRequest;
+import com.maragogi.maragobus.dto.usuario.CadastroUsuarioComAtivacaoRequest;
 import com.maragogi.maragobus.dto.usuario.UsuarioDetalheResponse;
 import com.maragogi.maragobus.security.AutenticacaoService.IdentidadeSessao;
 import com.maragogi.maragobus.service.AcaoContaService;
@@ -70,7 +70,7 @@ public class AcaoContaController {
 
     @PostMapping(value = "/usuarios/com-ativacao", consumes = APPLICATION_JSON_VALUE)
     public ResponseEntity<UsuarioDetalheResponse> cadastrarComAtivacao(Authentication autenticacao,
-                                                                        @Valid @RequestBody CadastroUsuarioAdminRequest dados) {
+                                                                       @Valid @RequestBody CadastroUsuarioComAtivacaoRequest dados) {
         var usuario = acoes.cadastrarComAtivacao(adminId(autenticacao), dados);
         var localizacao = ServletUriComponentsBuilder.fromCurrentContextPath()
                 .path("/api/usuarios/{id}").buildAndExpand(usuario.id()).toUri();
@@ -84,8 +84,8 @@ public class AcaoContaController {
     }
 
     @PostMapping(value = "/auth/ativacao/confirmacao", consumes = APPLICATION_JSON_VALUE)
-    public ResponseEntity<Void> confirmarAtivacao(@RequestBody Confirmacao dados) {
-        acoes.confirmarAtivacao(dados.token());
+    public ResponseEntity<Void> confirmarAtivacao(@RequestBody Redefinicao dados) {
+        acoes.confirmarAtivacao(dados.token(), dados.novaSenha());
         return confirmada();
     }
 

@@ -51,6 +51,16 @@ public class GestaoUsuariosService {
         return detalhar(usuarios.buscarPorId(resposta.id()));
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public UsuarioDetalheResponse cadastrarComAtivacao(UUID adminId, CadastroUsuarioComAtivacaoRequest dados) {
+        bloquearAdministradores(adminId);
+        var resposta = dados.tipoUsuario() == TipoUsuario.ALUNO
+                ? usuarios.cadastrarAlunoPendenteAtivacao(dados.dadosPessoais(), dados.cursoOfertadoId(),
+                dados.semestreAtual(), dados.pontoEmbarquePadraoId())
+                : usuarios.cadastrarAdministrativoPendenteAtivacao(dados.dadosPessoais(), dados.tipoUsuario());
+        return detalhar(usuarios.buscarPorId(resposta.id()));
+    }
+
     @Transactional(readOnly = true)
     public Page<UsuarioResponse> listar(UUID adminId, Pageable pagina) {
         exigirAtivo(repositorio.findById(adminId).orElse(null), TipoUsuario.ADMIN);

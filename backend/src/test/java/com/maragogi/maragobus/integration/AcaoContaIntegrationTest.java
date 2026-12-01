@@ -23,10 +23,11 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -231,40 +232,93 @@ class AcaoContaIntegrationTest {
     }
 
     @Test
-    void ativacaoExigeAdminMarcadorDeAprovacaoEEstadoElegivel() throws Exception {
+    void ativacaoExigeAdminMarcadorDeAprovacaoESenhaDefinidaPeloTitular(CapturedOutput logs) throws Exception {
         var admin = criar(CPF, EMAIL, TipoUsuario.ADMIN);
         var motorista = criar("12345678909", "motorista@example.test", TipoUsuario.MOTORISTA);
         String acesso = entrar(CPF);
         mvc.perform(post("/api/usuarios/{id}/ativacao", motorista.getId())
-                        .header("Authorization", "Bearer " + acesso)).andExpect(status().isBadRequest());
+                .header("Authorization", "Bearer " + acesso)).andExpect(status().isBadRequest());
         mvc.perform(post("/api/usuarios/{id}/ativacao", admin.getId())
                         .header("Authorization", "Bearer " + entrar(motorista.getCpf())))
                 .andExpect(status().isForbidden());
-        mvc.perform(json("/api/usuarios/com-ativacao", """
+
+        String respostaCadastro = mvc.perform(json("/api/usuarios/com-ativacao", """
                         {"tipoUsuario":"MOTORISTA","dadosPessoais":{"nome":"Motorista ficticio","cpf":"11144477735",
-                        "telefone":"82911111111","endereco":"Centro","email":"ativacao@example.test","senha":"%s"}}
-                        """.formatted(SENHA)).header("Authorization", "Bearer " + acesso))
-                .andExpect(status().isCreated());
-        String token = token(ATIVACAO, "ativacao@example.test");
-        mvc.perform(login("11144477735", SENHA)).andExpect(status().isUnauthorized());
-        relogio.atual = INICIO.plus(Duration.ofHours(24));
-        confirmar("/ativacao", token, 400);
+                        "telefone":"82911111111","endereco":"Centro","email":"ativacao@example.test"}}
+                        """).header("Authorization", "Bearer " + acesso))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(respostaCadastro).doesNotContain("senha");
+
         var pendente = usuarios.findByCpf("11144477735").orElseThrow();
+        assertThat(pendente.isAtivacaoPendente()).isTrue();
+        assertThat(pendente.getSenha()).isNull();
+        assertThatThrownBy(() -> jdbc.update("update usuarios set ativacao_pendente = false where id = ?", pendente.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        String token = token(ATIVACAO, "ativacao@example.test");
+        mvc.perform(login("11144477735", NOVA_SENHA)).andExpect(status().isUnauthorized());
+
+        relogio.atual = INICIO.plus(Duration.ofHours(24));
+        ativar(token, NOVA_SENHA, 400);
+
         mvc.perform(post("/api/usuarios/{id}/ativacao", pendente.getId())
-                        .header("Authorization", "Bearer " + acesso)).andExpect(status().isAccepted());
+                .header("Authorization", "Bearer " + acesso)).andExpect(status().isAccepted());
         String segundo = token(ATIVACAO, "ativacao@example.test");
         jdbc.update("update usuarios set bloqueado = true where id = ?", pendente.getId());
-        confirmar("/ativacao", segundo, 400);
+        ativar(segundo, NOVA_SENHA, 400);
         jdbc.update("update usuarios set bloqueado = false where id = ?", pendente.getId());
-        confirmar("/ativacao", segundo, 400);
+        ativar(segundo, NOVA_SENHA, 400);
+
         mvc.perform(post("/api/usuarios/{id}/ativacao", pendente.getId())
-                        .header("Authorization", "Bearer " + acesso)).andExpect(status().isAccepted());
+                .header("Authorization", "Bearer " + acesso)).andExpect(status().isAccepted());
         String terceiro = token(ATIVACAO, "ativacao@example.test");
-        jdbc.update("update usuarios set ativacao_pendente = false where id = ?", pendente.getId());
-        confirmar("/ativacao", terceiro, 400);
-        jdbc.update("update usuarios set ativacao_pendente = true where id = ?", pendente.getId());
-        confirmar("/ativacao", terceiro, 204);
-        mvc.perform(login("11144477735", SENHA)).andExpect(status().isOk());
+
+        String senhaAcimaLimiteUtf8 = "Aa1!" + "é".repeat(35);
+        ativar(terceiro, "curta", 409);
+        ativar(terceiro, senhaAcimaLimiteUtf8, 409);
+        mvc.perform(json("/api/auth/ativacao/confirmacao", "{\"token\":\"" + terceiro + "\"}"))
+                .andExpect(status().isConflict());
+
+        var aindaPendente = usuarios.findById(pendente.getId()).orElseThrow();
+        assertThat(aindaPendente.isAtivacaoPendente()).isTrue();
+        assertThat(aindaPendente.getSenha()).isNull();
+
+        ativar(terceiro, NOVA_SENHA, 204);
+        ativar(terceiro, "TerceiraFicticia66!", 400);
+
+        var ativado = usuarios.findById(pendente.getId()).orElseThrow();
+        assertThat(ativado.isAtivacaoPendente()).isFalse();
+        assertThat(ativado.isAlteracaoSenhaObrigatoria()).isFalse();
+        assertThat(ativado.getEmailVerificadoEm()).isEqualTo(relogio.atual);
+        assertThat(ativado.getSenha()).isNotNull().isNotEqualTo(NOVA_SENHA);
+
+        mvc.perform(login("11144477735", NOVA_SENHA)).andExpect(status().isOk());
+        assertThat(logs.getAll()).doesNotContain(token, segundo, terceiro, NOVA_SENHA, senhaAcimaLimiteUtf8);
+    }
+
+    @Test
+    void ativacaoConcorrentePermiteApenasUmaDefinicaoDeSenha() throws Exception {
+        criar(CPF, EMAIL, TipoUsuario.ADMIN);
+        String acesso = entrar(CPF);
+        mvc.perform(json("/api/usuarios/com-ativacao", """
+                        {"tipoUsuario":"MOTORISTA","dadosPessoais":{"nome":"Motorista concorrente","cpf":"11144477735",
+                        "telefone":"82911111111","endereco":"Centro","email":"concorrente@example.test"}}
+                        """).header("Authorization", "Bearer " + acesso))
+                .andExpect(status().isCreated());
+        String token = token(ATIVACAO, "concorrente@example.test");
+        String outraSenha = "TerceiraFicticia66!";
+
+        assertThat(concorrer(() -> codigoAtivacao(token, NOVA_SENHA),
+                () -> codigoAtivacao(token, outraSenha))).containsExactlyInAnyOrder(204, 400);
+
+        var ativado = usuarios.findByCpf("11144477735").orElseThrow();
+        assertThat(ativado.isAtivacaoPendente()).isFalse();
+        assertThat(ativado.getSenha()).isNotNull();
+
+        int loginPrimeira = mvc.perform(login("11144477735", NOVA_SENHA)).andReturn().getResponse().getStatus();
+        int loginSegunda = mvc.perform(login("11144477735", outraSenha)).andReturn().getResponse().getStatus();
+        assertThat(List.of(loginPrimeira, loginSegunda)).containsExactlyInAnyOrder(200, 401);
     }
 
     @Test
@@ -458,8 +512,8 @@ class AcaoContaIntegrationTest {
         alterar(acesso, "novo@example.test", 202);
         mvc.perform(json("/api/usuarios/com-ativacao", """
                 {"tipoUsuario":"MOTORISTA","dadosPessoais":{"nome":"Motorista ficticio","cpf":"11144477735",
-                "telefone":"82911111111","endereco":"Centro","email":"ativacao@example.test","senha":"%s"}}
-                """.formatted(SENHA)).header("Authorization", "Bearer " + acesso))
+                "telefone":"82911111111","endereco":"Centro","email":"ativacao@example.test"}}
+                """).header("Authorization", "Bearer " + acesso))
                 .andExpect(status().isCreated());
         var tokens = List.of(token(RECUPERACAO, EMAIL), token(VERIFICACAO, EMAIL),
                 token(ALTERACAO, "novo@example.test"), token(ATIVACAO, "ativacao@example.test"));
@@ -535,9 +589,19 @@ class AcaoContaIntegrationTest {
                 .andExpect(status().is(esperado));
     }
 
+    private int codigoAtivacao(String token, String senha) throws Exception {
+        return mvc.perform(json("/api/auth/ativacao/confirmacao",
+                        "{\"token\":\"" + token + "\",\"novaSenha\":\"" + senha + "\"}"))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private void ativar(String token, String senha, int esperado) throws Exception {
+        assertThat(codigoAtivacao(token, senha)).isEqualTo(esperado);
+    }
+
     private int codigoRedefinicao(String token, String senha) throws Exception {
         return mvc.perform(json("/api/auth/recuperacao-senha/confirmacao",
-                "{\"token\":\"" + token + "\",\"novaSenha\":\"" + senha + "\"}"))
+                        "{\"token\":\"" + token + "\",\"novaSenha\":\"" + senha + "\"}"))
                 .andReturn().getResponse().getStatus();
     }
 
@@ -547,7 +611,7 @@ class AcaoContaIntegrationTest {
 
     private int codigoAlteracao(String acesso, String email) throws Exception {
         return mvc.perform(json("/api/auth/alteracao-email", "{\"email\":\"" + email + "\"}")
-                        .header("Authorization", "Bearer " + acesso)).andReturn().getResponse().getStatus();
+                .header("Authorization", "Bearer " + acesso)).andReturn().getResponse().getStatus();
     }
 
     private void alterar(String acesso, String email, int esperado) throws Exception {

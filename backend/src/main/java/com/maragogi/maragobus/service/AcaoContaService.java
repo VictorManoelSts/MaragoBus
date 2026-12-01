@@ -1,6 +1,6 @@
 package com.maragogi.maragobus.service;
 
-import com.maragogi.maragobus.dto.usuario.CadastroUsuarioAdminRequest;
+import com.maragogi.maragobus.dto.usuario.CadastroUsuarioComAtivacaoRequest;
 import com.maragogi.maragobus.dto.usuario.UsuarioDetalheResponse;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.enums.TipoAcaoAuditoriaAdministrativa;
@@ -68,7 +68,7 @@ public class AcaoContaService {
         transacao.executeWithoutResult(status -> {
             Optional<Usuario> titular = email && !chave.isEmpty()
                     ? usuarios.buscarIdPorEmailNormalizado(chave).flatMap(usuarios::bloquearParaAutenticacao)
-                            .filter(usuario -> normalizarEmail(usuario.getEmail()).equals(chave))
+                    .filter(usuario -> normalizarEmail(usuario.getEmail()).equals(chave))
                     : ValidadorCpf.ehValido(chave) ? usuarios.bloquearPorCpf(chave) : Optional.empty();
             titular.filter(Usuario::podeAutenticar).ifPresent(usuario -> {
                 Instant agora = agora();
@@ -138,11 +138,10 @@ public class AcaoContaService {
     }
 
     @Transactional
-    public UsuarioDetalheResponse cadastrarComAtivacao(UUID admin, CadastroUsuarioAdminRequest dados) {
+    public UsuarioDetalheResponse cadastrarComAtivacao(UUID admin, CadastroUsuarioComAtivacaoRequest dados) {
         protecao.exigirConfiguracao();
-        var resposta = gestao.cadastrar(admin, dados);
+        var resposta = gestao.cadastrarComAtivacao(admin, dados);
         var usuario = usuarios.bloquearParaAutenticacao(resposta.id()).orElseThrow();
-        usuario.setAtivacaoPendente(true);
         emitirAtivacao(admin, usuario);
         return resposta;
     }
@@ -156,7 +155,7 @@ public class AcaoContaService {
     }
 
     @Transactional
-    public void confirmarAtivacao(String token) {
+    public void confirmarAtivacao(String token, String novaSenha) {
         byte[] hash = hashValido(token);
         Usuario usuario = titular(hash, ATIVACAO_ADMINISTRATIVA);
         exigirAtivacaoAprovada(usuario);
@@ -165,8 +164,12 @@ public class AcaoContaService {
         if (!normalizarEmail(usuario.getEmail()).equals(destino)) {
             throw tokenInvalido();
         }
+        cadastro.definirSenhaInicial(usuario, novaSenha);
         usuario.setAtivacaoPendente(false);
+        usuario.setAlteracaoSenhaObrigatoria(false);
         usuario.setEmailVerificadoEm(agora);
+        usuarios.flush();
+        sessoes.revogarTodas(usuario.getId(), agora, "ATIVACAO_CONTA");
         auditar(ATIVACAO_USUARIO, usuario, "Ativação administrativa confirmada.");
     }
 
