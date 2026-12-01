@@ -15,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +53,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate",
+        "management.endpoint.health.probes.enabled=false",
         "maragobus.acoes-conta.chave-base64=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="})
 @AutoConfigureMockMvc
 @Import(PostgresTestConfiguration.class)
@@ -69,6 +71,27 @@ class JwtPostgresIntegrationTest {
     @Autowired JwtEncoder encoder;
     @Value("${maragobus.jwt.secret-base64}") String chaveJwt;
     @MockitoSpyBean SessaoAutenticadaRepository sessoes;
+
+    @Test
+    void retornaApenasStatusDoHealthSemJwt() throws Exception {
+        mvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator", "/actuator/env", "/actuator/loggers", "/actuator/beans",
+            "/actuator/health/db"})
+    void bloqueiaDemaisRotasDoActuator(String rota) throws Exception {
+        mvc.perform(get(rota)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void bloqueiaOutrosMetodosDoHealthEPreservaAutenticacaoDaApi() throws Exception {
+        mvc.perform(head("/actuator/health")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/cursos")).andExpect(status().isUnauthorized());
+    }
 
     @ParameterizedTest
     @EnumSource(TipoUsuario.class)
