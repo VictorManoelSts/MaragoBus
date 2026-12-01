@@ -27,7 +27,7 @@ public class SolicitacaoCadastroController {
     public SolicitacaoCadastroResponse solicitar(
             @Valid @RequestBody SolicitacaoCadastroRequest request,
             @RequestHeader(value = GlobalExceptionHandler.HEADER_CORRELATION_ID, required = false) String correlationId) {
-        return service.solicitarCadastro(request, correlationId).solicitacao();
+        return service.solicitarCadastro(request, correlationId);
     }
 
     @PostMapping("/verificar-email")

@@ -40,20 +40,26 @@ public class EmailOutboxService {
             throw new RegraNegocioException("E-mail não pode conter senha ou hash de senha.");
         }
 
-        String corrId = (correlationId != null && !correlationId.isBlank())
-                ? correlationId.trim()
-                : UUID.randomUUID().toString();
-
         var outbox = EmailOutbox.builder()
-                .destinatario(destinatario.trim().toLowerCase(Locale.ROOT))
+                .destinatario(normalizarDestinatario(destinatario))
                 .assunto(assunto.trim())
                 .tipoTemplate(tipoTemplate.trim())
                 .payloadSeguro(payloadSeguro.trim())
                 .status(StatusEmailOutbox.PENDENTE)
-                .correlationId(corrId)
+                .correlationId(normalizarCorrelacao(correlationId))
                 .criadoEm(Instant.now())
                 .build();
 
         return repository.save(outbox);
+    }
+
+    static String normalizarDestinatario(String destinatario) {
+        return destinatario.trim().toLowerCase(Locale.ROOT);
+    }
+
+    static String normalizarCorrelacao(String correlationId) {
+        return correlationId != null && !correlationId.isBlank()
+                ? correlationId.trim()
+                : UUID.randomUUID().toString();
     }
 }

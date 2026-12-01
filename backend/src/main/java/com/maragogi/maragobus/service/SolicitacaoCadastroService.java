@@ -33,6 +33,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SolicitacaoCadastroService {
 
+    static final String TEMPLATE_VERIFICACAO_EMAIL = "VERIFICACAO_EMAIL_CADASTRO";
+
     private static final Duration VALIDADE_TOKEN_VERIFICACAO = Duration.ofHours(24);
     private static final Duration EXPIRACAO_SEM_VERIFICACAO = Duration.ofDays(30);
     private static final List<StatusSolicitacaoCadastro> STATUS_ABERTOS = List.of(
@@ -43,21 +45,19 @@ public class SolicitacaoCadastroService {
     private final SolicitacaoCadastroRepository solicitacaoRepository;
     private final UsuarioRepository usuarioRepository;
     private final EmailOutboxService emailOutboxService;
+    private final ProtecaoEmailAcaoConta protecaoEmail;
     private final AuditoriaAdministrativaService auditoriaService;
 
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public record ResultadoSolicitacao(SolicitacaoCadastroResponse solicitacao, String tokenVerificacaoBruto) {
-    }
-
     @Transactional
-    public ResultadoSolicitacao solicitarCadastro(SolicitacaoCadastroRequest request, String correlationId) {
+    public SolicitacaoCadastroResponse solicitarCadastro(SolicitacaoCadastroRequest request, String correlationId) {
         String cpfLimpo = limparDigitos(request.cpf());
         if (cpfLimpo.length() != 11) {
             throw new CpfInvalidoException();
         }
-        String emailNormalizado = request.email().trim().toLowerCase();
+        String emailNormalizado = EmailOutboxService.normalizarDestinatario(request.email());
         String telefoneLimpo = limparDigitos(request.telefone());
 
         // Unicidade inclusive contra usuários inativos e solicitações abertas
@@ -70,6 +70,7 @@ public class SolicitacaoCadastroService {
             throw new RegraNegocioException("Já existe cadastro ou solicitação em andamento para este e-mail.");
         }
 
+        protecaoEmail.exigirConfiguracao();
         Instant agora = Instant.now();
         String tokenBruto = gerarTokenSeguro();
         String tokenHash = sha256Hex(tokenBruto);
@@ -90,15 +91,16 @@ public class SolicitacaoCadastroService {
 
         var salva = solicitacaoRepository.saveAndFlush(solicitacao);
 
+        String correlacao = EmailOutboxService.normalizarCorrelacao(correlationId);
         emailOutboxService.enfileirar(
                 emailNormalizado,
                 "MaragoBus - Confirme seu e-mail",
-                "VERIFICACAO_EMAIL_CADASTRO",
-                "solicitacaoId=" + salva.getId() + ";expiraEmHoras=24",
-                correlationId
+                TEMPLATE_VERIFICACAO_EMAIL,
+                protecaoEmail.proteger(tokenBruto, TEMPLATE_VERIFICACAO_EMAIL, emailNormalizado, correlacao),
+                correlacao
         );
 
-        return new ResultadoSolicitacao(SolicitacaoCadastroResponse.de(salva), tokenBruto);
+        return SolicitacaoCadastroResponse.de(salva);
     }
 
     @Transactional

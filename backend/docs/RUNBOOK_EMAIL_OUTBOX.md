@@ -1,6 +1,8 @@
 # Operação da outbox de e-mail
 
-O worker envia os e-mails de recuperação de senha, verificação de e-mail, alteração de e-mail e ativação administrativa. As ações gravam o token e o envelope AES-GCM na mesma transação. O worker lê somente registros confirmados. Os templates legados de cadastro público ficam fora do consumo deste worker.
+O worker envia os e-mails de recuperação de senha, verificação de e-mail, alteração de e-mail, ativação administrativa, verificação do cadastro público e decisão sobre a solicitação de cadastro. Nos fluxos com código, a emissão grava o hash do token e o envelope AES-GCM na mesma transação. O worker lê somente registros confirmados.
+
+Os templates `CADASTRO_APROVADO` e `CADASTRO_REJEITADO` são enfileirados na transação da decisão administrativa com o payload `solicitacaoId=<UUID>;status=<APROVADA|REJEITADA>`. Antes de cada envio, o worker confere o formato, a correspondência entre template e status e a existência de uma solicitação com o mesmo destinatário, o status esperado, a data da decisão e o identificador do administrador. Os textos informam o resultado sem incluir o parecer administrativo, dados da solicitação ou códigos.
 
 ## Configuração
 
@@ -33,13 +35,18 @@ SELECT id, tipo_template, status, tentativas, criado_em, processar_apos,
        finalizado_em, motivo_falha
 FROM email_outbox
 WHERE tipo_template IN ('RECUPERACAO_SENHA', 'VERIFICACAO_EMAIL',
-                        'ALTERACAO_EMAIL', 'ATIVACAO_ADMINISTRATIVA')
+                        'ALTERACAO_EMAIL', 'ATIVACAO_ADMINISTRATIVA',
+                        'VERIFICACAO_EMAIL_CADASTRO', 'CADASTRO_APROVADO', 'CADASTRO_REJEITADO')
   AND status IN ('PENDENTE', 'PROCESSANDO', 'FALHA_DEFINITIVA')
 ORDER BY criado_em DESC
 LIMIT 100;
 ```
 
+`PAYLOAD_INVALIDO` indica que os metadados da notificação de decisão não seguem o formato esperado ou divergem do template. `DECISAO_INVALIDA` indica que a solicitação está ausente ou que o destinatário, o status ou os campos da decisão administrativa não conferem. Ambos encerram a mensagem sem envio. As notificações de decisão usam o mesmo backoff, limite de tentativas e limpeza terminal dos demais e-mails.
+
 `SMTP` indica erro de entrega com retentativa agendada. `LIMITE_TENTATIVAS` indica que o orçamento terminou, inclusive em processamento interrompido. `TOKEN_INVALIDO` cobre token expirado, revogado, consumido ou ausente. `ENVELOPE_INVALIDO` indica falha de validação criptográfica ou de formato. `FALHA_LEGADA` identifica estado terminal convertido pela migration. Os estados terminais removem o envelope e o destinatário. As mensagens do worker registram somente identificadores e contadores operacionais, sem exceções SMTP. Mantenha desativados o trace de protocolo SMTP e o log de parâmetros SQL.
+
+O cadastro público retorna HTTP 503 se a chave de criptografia estiver ausente. Mensagens de verificação gravadas antes da correção tinham apenas metadados e terminam com `ENVELOPE_INVALIDO`. O hash da solicitação é unidirecional e o código dessas mensagens é irrecuperável. O encerramento da mensagem na outbox não encerra a solicitação, que pode continuar bloqueando um novo cadastro para o mesmo CPF ou e-mail.
 
 ## Recuperação após interrupção
 
@@ -50,6 +57,6 @@ LIMIT 100;
 
 ## Aceite SMTP e deduplicação
 
-`ENVIADO` indica aceite pelo relay. Problemas posteriores de entrega podem gerar devoluções no provedor. Um worker que perde a sessão do PostgreSQL enquanto o SMTP está em andamento pode ter o envio aceito mesmo sem conseguir confirmar o estado no banco. Após o prazo de abandono outro worker pode reenviar, se o token ainda estiver válido e houver tentativas disponíveis.
+`ENVIADO` indica aceite pelo relay. Problemas posteriores de entrega podem gerar devoluções no provedor. Um worker que perde a sessão do PostgreSQL enquanto o SMTP está em andamento pode ter o envio aceito mesmo sem conseguir confirmar o estado no banco. Após o prazo de abandono outro worker pode reenviar se a validação do template passar novamente e houver tentativas disponíveis.
 
 Cada tentativa reutiliza o `Message-ID` `<ID-DA-OUTBOX@outbox.maragobus.invalid>`. Se o provedor oferecer deduplicação por esse cabeçalho, habilite-a no relay. SMTP padrão não garante deduplicação nem entrega exatamente uma vez. Entre a verificação do token e o aceite SMTP, a validade pode mudar. O endpoint de confirmação continua verificando validade, revogação e consumo.

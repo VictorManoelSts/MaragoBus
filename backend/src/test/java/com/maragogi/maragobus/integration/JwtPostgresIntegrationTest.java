@@ -5,9 +5,11 @@ import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroRequest;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.repository.SolicitacaoCadastroRepository;
+import com.maragogi.maragobus.repository.EmailOutboxRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
 import com.maragogi.maragobus.repository.SessaoAutenticadaRepository;
 import com.maragogi.maragobus.service.SolicitacaoCadastroService;
+import com.maragogi.maragobus.service.ProtecaoEmailAcaoConta;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -40,7 +42,8 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"})
+@SpringBootTest(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate",
+        "maragobus.acoes-conta.chave-base64=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="})
 @AutoConfigureMockMvc
 @Import(PostgresTestConfiguration.class)
 @ExtendWith(OutputCaptureExtension.class)
@@ -51,6 +54,8 @@ class JwtPostgresIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired SolicitacaoCadastroService cadastros;
     @Autowired SolicitacaoCadastroRepository solicitacoes;
+    @Autowired EmailOutboxRepository outbox;
+    @Autowired ProtecaoEmailAcaoConta protecaoEmail;
     @Autowired JwtDecoder decoder;
     @Value("${maragobus.jwt.secret-base64}") String chaveJwt;
     @MockitoSpyBean SessaoAutenticadaRepository sessoes;
@@ -312,8 +317,10 @@ class JwtPostgresIntegrationTest {
                                             String tokenAluno, String tokenAdmin) throws Exception {
         var cadastro = cadastros.solicitarCadastro(new SolicitacaoCadastroRequest("Pessoa ficticia",
                 "12345678901", "82911111111", "Centro", "cadastro@example.test", "SenhaFicticia89!"), null);
-        cadastros.verificarEmail(cadastro.tokenVerificacaoBruto());
-        UUID id = cadastro.solicitacao().id();
+        var mensagem = outbox.findByDestinatarioIgnoreCaseOrderByCriadoEmAsc(cadastro.email()).getFirst();
+        cadastros.verificarEmail(protecaoEmail.abrir(mensagem.getPayloadSeguro(), mensagem.getTipoTemplate(),
+                mensagem.getDestinatario(), mensagem.getCorrelationId()));
+        UUID id = cadastro.id();
         String corpo = """
                 {"motivo":"Documentacao conferida"}
                 """;

@@ -14,9 +14,17 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.regex.Pattern;
+
+import static com.maragogi.maragobus.service.SolicitacaoCadastroService.TEMPLATE_VERIFICACAO_EMAIL;
+import static com.maragogi.maragobus.service.SolicitacaoCadastroService.sha256Hex;
 
 public class EmailOutboxWorker {
     private static final Logger LOG = LoggerFactory.getLogger(EmailOutboxWorker.class);
+    private static final String CADASTRO_APROVADO = "CADASTRO_APROVADO";
+    private static final String CADASTRO_REJEITADO = "CADASTRO_REJEITADO";
+    private static final Pattern PAYLOAD_DECISAO = Pattern.compile(
+            "solicitacaoId=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12});status=(APROVADA|REJEITADA)");
 
     private final DataSource dataSource;
     private final ProtecaoEmailAcaoConta protecao;
@@ -65,9 +73,10 @@ public class EmailOutboxWorker {
                     WHERE status IN ('PENDENTE', 'PROCESSANDO') AND processar_apos <= statement_timestamp()
                       AND NOT EXISTS (SELECT 1 FROM locks_ativos WHERE chave = hashtextextended(id::text, 0))
                       AND tipo_template IN ('RECUPERACAO_SENHA', 'VERIFICACAO_EMAIL', 'ALTERACAO_EMAIL',
-                                            'ATIVACAO_ADMINISTRATIVA')
+                                            'ATIVACAO_ADMINISTRATIVA', ?, ?, ?)
                     ORDER BY processar_apos, criado_em, id LIMIT ?
-                    """, (rs, row) -> new Candidato(rs.getObject("id", UUID.class), rs.getLong("chave")), tamanhoLote);
+                    """, (rs, row) -> new Candidato(rs.getObject("id", UUID.class), rs.getLong("chave")),
+                    TEMPLATE_VERIFICACAO_EMAIL, CADASTRO_APROVADO, CADASTRO_REJEITADO, tamanhoLote);
 
             for (var candidato : candidatos) {
                 if (operarLock(conexao, banco, "SELECT pg_try_advisory_lock(?)", candidato.chave())) {
@@ -121,7 +130,12 @@ public class EmailOutboxWorker {
             return;
         }
         var mensagem = mensagens.getFirst();
-        if (!tokenVigente(banco, mensagem)) {
+        if (CADASTRO_APROVADO.equals(mensagem.template()) || CADASTRO_REJEITADO.equals(mensagem.template())) {
+            processarDecisaoCadastro(banco, id, mensagem);
+            return;
+        }
+        boolean verificacaoCadastro = TEMPLATE_VERIFICACAO_EMAIL.equals(mensagem.template());
+        if (!verificacaoCadastro && !tokenVigente(banco, mensagem)) {
             finalizar(banco, id, "TOKEN_INVALIDO");
             return;
         }
@@ -133,7 +147,18 @@ public class EmailOutboxWorker {
             finalizar(banco, id, "ENVELOPE_INVALIDO");
             return;
         }
-        String corpo = """
+        if (verificacaoCadastro && !tokenCadastroVigente(banco, mensagem.destinatario(), token)) {
+            finalizar(banco, id, "TOKEN_INVALIDO");
+            return;
+        }
+        String corpo = verificacaoCadastro ? """
+                Confirme seu e-mail para continuar seu cadastro no MaragoBus.
+
+                Código de confirmação: %s
+
+                Insira este código na tela de verificação de e-mail do cadastro no MaragoBus.
+                Se você não solicitou o cadastro, ignore este e-mail.
+                """.formatted(token) : """
                 Você recebeu este e-mail para confirmar a seguinte ação no MaragoBus: %s.
 
                 Código de confirmação: %s
@@ -141,6 +166,40 @@ public class EmailOutboxWorker {
                 Use o código para confirmar a ação. Se você não esperava este e-mail, ignore-o.
                 """.formatted(mensagem.assunto(), token);
 
+        enviar(banco, id, mensagem, corpo);
+    }
+
+    private void processarDecisaoCadastro(JdbcTemplate banco, UUID id, Mensagem mensagem) {
+        boolean aprovada = CADASTRO_APROVADO.equals(mensagem.template());
+        String statusEsperado = aprovada ? "APROVADA" : "REJEITADA";
+        var payload = PAYLOAD_DECISAO.matcher(mensagem.payload());
+        if (!payload.matches() || !statusEsperado.equals(payload.group(2))) {
+            finalizar(banco, id, "PAYLOAD_INVALIDO");
+            return;
+        }
+        boolean decisaoValida = Boolean.TRUE.equals(banco.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM solicitacoes_cadastro
+                    WHERE id = ? AND email = ? AND status = ?
+                      AND decidido_em IS NOT NULL AND decidido_por_admin_id IS NOT NULL)
+                """, Boolean.class, UUID.fromString(payload.group(1)), mensagem.destinatario(), statusEsperado));
+        if (!decisaoValida) {
+            finalizar(banco, id, "DECISAO_INVALIDA");
+            return;
+        }
+
+        String corpo = aprovada ? """
+                Seu cadastro no MaragoBus foi aprovado.
+
+                Você já pode acessar sua conta com o e-mail e a senha cadastrados.
+                """ : """
+                Sua solicitação de cadastro no MaragoBus não foi aprovada.
+
+                Se tiver dúvidas sobre a decisão, entre em contato com a equipe responsável pelo cadastro.
+                """;
+        enviar(banco, id, mensagem, corpo);
+    }
+
+    private void enviar(JdbcTemplate banco, UUID id, Mensagem mensagem, String corpo) {
         try {
             smtp.enviar("<" + id + "@outbox.maragobus.invalid>", mensagem.destinatario(), mensagem.assunto(), corpo);
         } catch (MessagingException ex) {
@@ -148,6 +207,15 @@ public class EmailOutboxWorker {
             return;
         }
         finalizar(banco, id, null);
+    }
+
+    private boolean tokenCadastroVigente(JdbcTemplate banco, String destinatario, String token) {
+        Timestamp agora = Timestamp.from(clock.instant());
+        return Boolean.TRUE.equals(banco.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM solicitacoes_cadastro WHERE token_verificacao_hash = ?
+                    AND email = ? AND status = 'PENDENTE_VERIFICACAO_EMAIL'
+                    AND email_verificado_em IS NULL AND token_expira_em > ? AND expira_em > ?)
+                """, Boolean.class, sha256Hex(token), destinatario, agora, agora));
     }
 
     private boolean tokenVigente(JdbcTemplate banco, Mensagem mensagem) {
