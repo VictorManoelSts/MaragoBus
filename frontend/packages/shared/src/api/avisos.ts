@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AvisoAdministrativoResponse,
   AvisoAlunoResponse,
   CriacaoAvisoAdministrativoRequest,
@@ -26,7 +26,7 @@ export interface AvisosHttpClientOptions {
 
 function normalizeBaseUrl(baseUrl?: string): string {
   if (!baseUrl) return ''
-  return baseUrl.replace(/\/+$/, '')
+  return baseUrl.replace(/\/+$/, '').replace(/\/api$/, '')
 }
 
 function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {

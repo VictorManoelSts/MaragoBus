@@ -1,4 +1,5 @@
-﻿import { defineStore } from 'pinia'
+import { useSessionStore } from '@maragobus/shared/auth/session'
+import { defineStore } from 'pinia'
 import { inject, ref } from 'vue'
 import type { InjectionKey } from 'vue'
 import {
@@ -27,7 +28,8 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 export const useAdminAnnouncementsStore = defineStore('admin-announcements', () => {
-  const defaultClient = createAvisosClient()
+  const session = useSessionStore()
+  const defaultClient = createAvisosClient({ fetchFn: (input, init) => session.request(String(input), init) })
   const client = inject(avisosServiceKey, defaultClient)
 
   const items = ref<AvisoAdministrativoResponse[]>([])
