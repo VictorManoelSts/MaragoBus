@@ -10,9 +10,9 @@ Todos os endpoints abaixo usam `POST`. As confirmações recebem o token no corp
 | `/api/auth/verificacao-email/confirmacao` | Token de verificação | `{"token":"…"}` | `204` |
 | `/api/auth/alteracao-email` | Sessão JWT regular | `{"email":"novo@example.test"}` | `202` |
 | `/api/auth/alteracao-email/confirmacao` | Token de alteração | `{"token":"…"}` | `204` |
-| `/api/usuarios/com-ativacao` | Administrador | Mesmo cadastro de `POST /api/usuarios` | `201` |
+| `/api/usuarios/com-ativacao` | Administrador | Estrutura de `POST /api/usuarios` com dados pessoais sem senha | `201` |
 | `/api/usuarios/{id}/ativacao` | Administrador | Vazio | `202` |
-| `/api/auth/ativacao/confirmacao` | Token de ativação | `{"token":"…"}` | `204` |
+| `/api/auth/ativacao/confirmacao` | Token de ativação | `{"token":"…","novaSenha":"…"}` | `204` |
 
 A recuperação devolve o mesmo `202` para CPF ou e-mail inexistente, conta indisponível ou solicitação limitada. Em uma janela móvel de 60 minutos, o PostgreSQL limita a três emissões por conta, inclusive entre CPF e e-mail alternados. O limite de tentativas aceita até seis por identificador normalizado, 20 por IP e 300 ao todo, por janela. O servidor usa o endereço remoto do servlet. Em deployments com proxy, use encaminhamento de IP apenas de proxies confiáveis que sobrescrevam os cabeçalhos externos.
 

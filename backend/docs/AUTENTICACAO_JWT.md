@@ -16,13 +16,17 @@ A resposta `200` preserva `accessToken`, `tokenType` com valor `Bearer` e `expir
 
 O JWT usa HS256. Seu `sub` identifica a conta e seu `sid` identifica a sessão. A API relê a sessão e a conta para obter o estado e o perfil atuais em cada requisição autenticada. JWTs anteriores à implantação exigem novo login porque ainda não têm `sid`. CPF desconhecido, senha incorreta e conta indisponível recebem a mesma mensagem `401`. Token ausente, inválido ou expirado recebe `401`. Um perfil autenticado sem permissão recebe `403`. A tentativa de alterar ou cancelar uma reserva de outro aluno recebe `404`, igual ao retorno de uma reserva inexistente.
 
+## Sessão atual e troca obrigatória
+
+`GET /api/auth/session` retorna o perfil e a indicação de troca obrigatória, inclusive no primeiro acesso do administrador provisionado. [Contrato de sessão e troca de senha](API_BACKEND.md#autenticação-e-sessão).
+
 ## Renovação e encerramento de sessões
 
 | Operação | Entrada | Sucesso |
 | --- | --- | --- |
 | `POST /api/auth/refresh` | Corpo JSON com `refreshToken` | `200` com os mesmos campos do login e `Cache-Control: no-store` |
 | `POST /api/auth/logout` | Cabeçalho Bearer | `204` e revogação da sessão do JWT |
-| `POST /api/auth/logout-all` | Cabeçalho Bearer | `204` e revogação de todas as sessões da conta |
+| `POST /api/auth/logout-all` | Cabeçalho Bearer de sessão regular | `204` e revogação de todas as sessões da conta |
 
 O refresh consome o token anterior e emite um sucessor na mesma transação. Substitua o token após cada renovação e serialize os pedidos de refresh por sessão. Reutilizar um token consumido revoga a sua família e retorna `401`. Um token inválido, expirado ou revogado também retorna `401`. O logout invalida o JWT antes do vencimento. Uma nova tentativa com esse JWT recebe `401`.
 

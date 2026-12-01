@@ -45,4 +45,4 @@ O backend omite os detalhes retornados pelo driver PostgreSQL que podem conter v
 
 ## Credencial inicial
 
-A credencial provisionada funciona no login normal. O backend possui `UsuarioService.alterarSenha`, que valida a senha atual e aplica BCrypt à nova senha, mas esse serviço não está exposto pela API e não há controle de troca obrigatória no primeiro acesso. Uma extensão mínima para permitir rotação seria ligar esse serviço a uma rota autenticada de autoatendimento. Tornar a troca obrigatória exigiria também persistir o estado da credencial e restringir o acesso até a troca. Esta entrega mantém o fluxo JWT atual.
+A credencial provisionada permite o login com troca obrigatória. Consulte `GET /api/auth/session` e confirme `alteracaoSenhaObrigatoria: true`. Envie `senhaAtual` e `novaSenha` a `POST /api/auth/alterar-senha` com o Bearer do primeiro login. Após o `204`, faça novo login com a senha definitiva. [Contrato de autenticação](API_BACKEND.md#autenticação-e-sessão).
