@@ -26,6 +26,11 @@ public interface SolicitacaoCadastroRepository extends JpaRepository<Solicitacao
 
     boolean existsByEmailIgnoreCaseAndStatusIn(String email, Collection<StatusSolicitacaoCadastro> statuses);
 
+    boolean existsByCpfAndStatusInAndIdNot(String cpf, Collection<StatusSolicitacaoCadastro> statuses, UUID id);
+
+    boolean existsByEmailIgnoreCaseAndStatusInAndIdNot(
+            String email, Collection<StatusSolicitacaoCadastro> statuses, UUID id);
+
     Optional<SolicitacaoCadastro> findByTokenVerificacaoHash(String tokenVerificacaoHash);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -41,24 +46,22 @@ public interface SolicitacaoCadastroRepository extends JpaRepository<Solicitacao
     Optional<SolicitacaoCadastro> bloquearPorTokenHash(@Param("hash") String hash);
 
     /**
-     * Persiste EXPIRADA para solicitações PENDENTE_VERIFICACAO_EMAIL vencidas (token de 24h ou prazo de 30 dias)
-     * do CPF/e-mail informados. UPDATE condicional atômico: não toca AGUARDANDO_APROVACAO, APROVADA nem REJEITADA.
-     * Vencida pelos 30 dias, a solicitação perde também o hash do token; vencida só pelo token de 24h, mantém o
-     * hash para permitir pedir novo código.
+     * Libera CPF/e-mail das solicitações pendentes que atingiram o prazo definitivo.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             update SolicitacaoCadastro s
                set s.status = :expirada,
-                   s.tokenVerificacaoHash = case when s.expiraEm < :agora then null else s.tokenVerificacaoHash end,
+                   s.tokenVerificacaoHash = null,
+                   s.tokenExpiraEm = null,
                    s.versao = s.versao + 1
              where s.status = :pendente
-               and (s.expiraEm < :agora or s.tokenExpiraEm is null or s.tokenExpiraEm < :agora)
+               and s.expiraEm <= :agora
                and (s.cpf = :cpf or lower(s.email) = :email)
             """)
-    int expirarPendentesVencidas(@Param("cpf") String cpf,
-                                 @Param("email") String emailMinusculo,
-                                 @Param("agora") Instant agora,
-                                 @Param("pendente") StatusSolicitacaoCadastro pendente,
-                                 @Param("expirada") StatusSolicitacaoCadastro expirada);
+    int expirarPendentesDefinitivamenteVencidas(@Param("cpf") String cpf,
+                                               @Param("email") String emailMinusculo,
+                                               @Param("agora") Instant agora,
+                                               @Param("pendente") StatusSolicitacaoCadastro pendente,
+                                               @Param("expirada") StatusSolicitacaoCadastro expirada);
 }

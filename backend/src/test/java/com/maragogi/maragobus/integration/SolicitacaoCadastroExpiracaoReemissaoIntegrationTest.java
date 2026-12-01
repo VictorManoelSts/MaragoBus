@@ -14,15 +14,23 @@ import com.maragogi.maragobus.repository.UsuarioRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -35,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -59,9 +68,13 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
     private CatalogoCadastroFixture catalogo;
     @Autowired ProtecaoEmailAcaoConta protecao;
     @MockitoSpyBean EmailOutboxRepository outbox;
+    @MockitoBean Clock clock;
+
+    private static final Instant INICIO = Instant.parse("2026-01-01T12:00:00Z");
 
     @BeforeEach
     void preparar() {
+        when(clock.instant()).thenReturn(INICIO);
         catalogo = CatalogoCadastroFixture.criar(jdbc);
         reset(outbox);
         limpar();
@@ -98,12 +111,14 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
     }
 
     private void vencerToken24h(UUID id) {
-        jdbc.update("update solicitacoes_cadastro set token_expira_em = now() - interval '1 minute' where id = ?", id);
+        jdbc.update("update solicitacoes_cadastro set token_expira_em = ? where id = ?",
+                INICIO.minusSeconds(60).atOffset(ZoneOffset.UTC), id);
     }
 
     private void vencerPrazo30Dias(UUID id) {
-        jdbc.update("update solicitacoes_cadastro set expira_em = now() - interval '1 day', "
-                + "token_expira_em = now() - interval '1 minute' where id = ?", id);
+        jdbc.update("update solicitacoes_cadastro set expira_em = ? where id = ?",
+                INICIO.minusSeconds(60).atOffset(ZoneOffset.UTC), id);
+        vencerToken24h(id);
     }
 
     private String statusNoBanco(UUID id) {
@@ -112,6 +127,14 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
 
     private String hashNoBanco(UUID id) {
         return jdbc.queryForObject("select token_verificacao_hash from solicitacoes_cadastro where id = ?", String.class, id);
+    }
+
+    private Instant vencimentoCodigoNoBanco(UUID id) {
+        return jdbc.queryForObject("select token_expira_em from solicitacoes_cadastro where id = ?",
+                (rs, linha) -> {
+                    var vencimento = rs.getObject(1, OffsetDateTime.class);
+                    return vencimento == null ? null : vencimento.toInstant();
+                }, id);
     }
 
     private int reemissoesNoBanco(UUID id) {
@@ -140,7 +163,7 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
     // ---------- 1. expiração durável ----------
 
     @Test
-    void tokenExpirado_retorna409_eExpiradaPermaneceGravadaNoPostgres() throws Exception {
+    void tokenExpirado_retorna409_eMantemPendenteNoPostgres() throws Exception {
         var r = criar("11111111707", "a1@aluno.edu.br");
         UUID id = r.solicitacao().id();
         String hashOriginal = hashNoBanco(id);
@@ -150,8 +173,7 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.codigo").value("CONFLITO_NEGOCIO"));
 
-        // Lido por outra conexão/transação: o commit ocorreu antes do erro HTTP.
-        assertEquals("EXPIRADA", statusNoBanco(id));
+        assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
         assertEquals(hashOriginal, hashNoBanco(id), "hash é mantido para permitir pedir novo código");
         assertEquals(0, jdbc.queryForObject("select count(*) from usuarios", Integer.class));
     }
@@ -170,7 +192,7 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
     }
 
     @Test
-    void tokenVencidoEhIdempotente_segundaTentativaContinuaExpirada() {
+    void tokenVencidoEhIdempotente_segundaTentativaContinuaPendente() {
         var r = criar("33333333767", "a3@aluno.edu.br");
         UUID id = r.solicitacao().id();
         vencerToken24h(id);
@@ -178,11 +200,11 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
         assertThrows(RegraNegocioException.class, () -> service.verificarEmail(r.codigo()));
         assertThrows(RegraNegocioException.class, () -> service.verificarEmail(r.codigo()));
 
-        assertEquals("EXPIRADA", statusNoBanco(id));
+        assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
     }
 
     @Test
-    void aprovarSolicitacaoPendenteVencida_persisteExpiradaAntesDoErro() {
+    void aprovarSolicitacaoPendenteComCodigoVencido_mantemPendente() {
         UUID adminId = usuarioRepository.saveAndFlush(Usuario.builder()
                 .nome("Admin").cpf("39053344705").telefone("82911111111").endereco("Centro")
                 .email("admin@example.test").senha("hash-de-teste").tipoUsuario(TipoUsuario.ADMIN).build()).getId();
@@ -192,50 +214,113 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
 
         assertThrows(RegraNegocioException.class, () -> service.aprovar(id, adminId, "Tentativa", "corr-apr"));
 
-        assertEquals("EXPIRADA", statusNoBanco(id));
+        assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
     }
 
     // ---------- 2. liberação de CPF/e-mail ----------
 
-    @Test
-    void novaSolicitacaoComMesmoCpfEEmail_permitidaAposExpiracao_semDuplicidadeAtiva() {
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 1})
+    void novaSolicitacaoSoLiberaIdentidadeAos30Dias(long micros) {
         var antiga = criar("55555555717", "a5@aluno.edu.br");
-        vencerToken24h(antiga.solicitacao().id());
-        assertThrows(RegraNegocioException.class, () -> service.verificarEmail(antiga.codigo()));
+        UUID id = antiga.solicitacao().id();
+        when(clock.instant()).thenReturn(antiga.solicitacao().expiraEm().plusNanos(micros * 1_000));
 
-        var nova = criar("55555555717", "A5@aluno.edu.br");
-
-        assertNotEquals(antiga.solicitacao().id(), nova.solicitacao().id());
-        assertEquals("EXPIRADA", statusNoBanco(antiga.solicitacao().id()));
-        assertEquals(1, contarAbertas("55555555717"));
-        // Duplicidade ativa continua barrada.
-        assertThrows(RegraNegocioException.class, () -> criar("55555555717", "a5@aluno.edu.br"));
-        assertEquals(2, contarSolicitacoes("55555555717"));
+        if (micros < 0) {
+            assertThrows(RegraNegocioException.class, () -> criar("55555555717", "outro@aluno.edu.br"));
+            assertThrows(RegraNegocioException.class, () -> criar("88888888705", "A5@aluno.edu.br"));
+            assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
+            assertEquals(1, contarSolicitacoes("55555555717"));
+        } else {
+            var nova = criar("55555555717", "A5@aluno.edu.br");
+            assertNotEquals(id, nova.solicitacao().id());
+            assertEquals("EXPIRADA", statusNoBanco(id));
+            assertNull(hashNoBanco(id));
+            assertNull(vencimentoCodigoNoBanco(id));
+            assertEquals(1, contarAbertas("55555555717"));
+            assertEquals(2, contarSolicitacoes("55555555717"));
+        }
     }
 
-    @Test
-    void solicitacaoVencidaSemNenhumaVerificacaoPrevia_naoBloqueiaNovaSolicitacao() {
-        // Ninguém chamou verificar-email: a linha ainda está PENDENTE no banco, porém vencida.
-        var antiga = criar("66666666747", "a6@aluno.edu.br");
-        vencerToken24h(antiga.solicitacao().id());
-        assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(antiga.solicitacao().id()));
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 1})
+    void verificarRespeitaFronteiraDe24Horas(long micros) {
+        var cadastro = criar("66666666747", "a6@aluno.edu.br");
+        UUID id = cadastro.solicitacao().id();
+        when(clock.instant()).thenReturn(INICIO.plus(Duration.ofHours(24)).plusNanos(micros * 1_000));
 
-        criar("66666666747", "a6@aluno.edu.br");
-
-        assertEquals("EXPIRADA", statusNoBanco(antiga.solicitacao().id()));
-        assertEquals(1, contarAbertas("66666666747"));
+        if (micros < 0) {
+            assertEquals("AGUARDANDO_APROVACAO", service.verificarEmail(cadastro.codigo()).status().name());
+        } else {
+            String hash = hashNoBanco(id);
+            assertThrows(RegraNegocioException.class, () -> service.verificarEmail(cadastro.codigo()));
+            assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
+            assertEquals(hash, hashNoBanco(id));
+        }
     }
 
-    @Test
-    void mesmoCpfComEmailDiferenteEMesmoEmailComCpfDiferente_liberadosAposExpiracao() {
-        var antiga = criar("77777777858", "a7@aluno.edu.br");
-        vencerToken24h(antiga.solicitacao().id());
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 1})
+    void reemitirRespeitaFronteiraDe24Horas(long micros) {
+        var cadastro = criar("77777777858", "a7@aluno.edu.br");
+        UUID id = cadastro.solicitacao().id();
+        when(clock.instant()).thenReturn(INICIO.plus(Duration.ofHours(24)).plusNanos(micros * 1_000));
 
-        criar("77777777858", "outro7@aluno.edu.br");
-        var porEmail = criar("88888888705", "a7@aluno.edu.br");
+        if (micros < 0) {
+            assertThrows(RegraNegocioException.class,
+                    () -> service.reemitirVerificacao(cadastro.codigo(), "corr"));
+            assertEquals(0, reemissoesNoBanco(id));
+            assertEquals(1, contarOutbox(cadastro.solicitacao().email()));
+        } else {
+            assertEquals(id, service.reemitirVerificacao(cadastro.codigo(), "corr").id());
+            assertEquals(1, reemissoesNoBanco(id));
+            assertEquals(2, contarOutbox(cadastro.solicitacao().email()));
+        }
+    }
 
-        assertNotNull(porEmail.solicitacao().id());
-        assertEquals("EXPIRADA", statusNoBanco(antiga.solicitacao().id()));
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 1})
+    void codigoReemitidoSoVerificaAntesDaFronteiraDe30Dias(long micros) {
+        var cadastro = criar("66666666747", "fim@aluno.edu.br");
+        var prazo = cadastro.solicitacao().expiraEm();
+        when(clock.instant()).thenReturn(prazo.minus(Duration.ofHours(1)));
+        var reemitida = service.reemitirVerificacao(cadastro.codigo(), "corr");
+        assertEquals(prazo, reemitida.expiraEm());
+        assertEquals(prazo, vencimentoCodigoNoBanco(reemitida.id()));
+
+        String codigo = abrirUltimoCodigo(reemitida.email());
+        when(clock.instant()).thenReturn(prazo.plusNanos(micros * 1_000));
+        if (micros < 0) {
+            assertEquals("AGUARDANDO_APROVACAO", service.verificarEmail(codigo).status().name());
+        } else {
+            var erro = assertThrows(RegraNegocioException.class, () -> service.verificarEmail(codigo));
+            assertTrue(erro.getMessage().contains("30 dias"));
+            assertEquals("EXPIRADA", statusNoBanco(reemitida.id()));
+            assertNull(hashNoBanco(reemitida.id()));
+            assertNull(vencimentoCodigoNoBanco(reemitida.id()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 1})
+    void reemitirRespeitaFronteiraDe30Dias(long micros) {
+        var cadastro = criar("77777777858", "prazo@aluno.edu.br");
+        var prazo = cadastro.solicitacao().expiraEm();
+        UUID id = cadastro.solicitacao().id();
+        when(clock.instant()).thenReturn(prazo.plusNanos(micros * 1_000));
+
+        if (micros < 0) {
+            assertEquals(prazo, service.reemitirVerificacao(cadastro.codigo(), "corr").expiraEm());
+            assertEquals(prazo, vencimentoCodigoNoBanco(id));
+        } else {
+            var erro = assertThrows(RegraNegocioException.class,
+                    () -> service.reemitirVerificacao(cadastro.codigo(), "corr"));
+            assertTrue(erro.getMessage().contains("30 dias"));
+            assertEquals("EXPIRADA", statusNoBanco(id));
+            assertNull(hashNoBanco(id));
+            assertEquals(0, reemissoesNoBanco(id));
+            assertEquals(1, contarOutbox(cadastro.solicitacao().email()));
+        }
     }
 
     @Test
@@ -250,8 +335,7 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
         // AGUARDANDO_APROVACAO (e-mail verificado) nunca é varrida, mesmo com prazos antigos.
         var verificada = criar("12121212108", "ag@aluno.edu.br");
         service.verificarEmail(verificada.codigo());
-        jdbc.update("update solicitacoes_cadastro set expira_em = now() - interval '40 days' where id = ?",
-                verificada.solicitacao().id());
+        when(clock.instant()).thenReturn(verificada.solicitacao().expiraEm());
         assertThrows(RegraNegocioException.class, () -> criar("12121212108", "ag2@aluno.edu.br"));
         assertEquals("AGUARDANDO_APROVACAO", statusNoBanco(verificada.solicitacao().id()));
     }
@@ -279,10 +363,7 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
         assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
         assertNotEquals(hashAntigo, hashNoBanco(id));
         assertEquals(1, reemissoesNoBanco(id));
-        long horas = jdbc.queryForObject(
-                "select round(extract(epoch from (token_expira_em - now())) / 3600)::int from solicitacoes_cadastro where id = ?",
-                Long.class, id);
-        assertEquals(24L, horas);
+        assertEquals(INICIO.plus(Duration.ofHours(24)), vencimentoCodigoNoBanco(id));
         assertEquals(antes + 1, contarOutbox("r1@aluno.edu.br"));
         String payload = jdbc.queryForObject(
                 "select payload_seguro from email_outbox where tipo_template = ? order by criado_em desc limit 1",
@@ -359,22 +440,39 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
     void reemitir_respeitaLimiteDeReemissoes() {
         var r = criar("17171717100", "r5@aluno.edu.br");
         UUID id = r.solicitacao().id();
-        jdbc.update("update solicitacoes_cadastro set reemissoes_verificacao = 3 where id = ?", id);
-        vencerToken24h(id);
+        String codigo = r.codigo();
+        for (int reemissao = 1; reemissao <= 3; reemissao++) {
+            when(clock.instant()).thenReturn(INICIO.plus(Duration.ofDays(reemissao)));
+            var resposta = service.reemitirVerificacao(codigo, "corr-" + reemissao);
+            assertEquals(id, resposta.id());
+            assertEquals(r.solicitacao().expiraEm(), resposta.expiraEm());
+            assertEquals(reemissao, reemissoesNoBanco(id));
+            codigo = abrirUltimoCodigo(resposta.email());
+        }
 
+        when(clock.instant()).thenReturn(INICIO.plus(Duration.ofDays(4)));
+        String ultimoCodigo = codigo;
+        String ultimoHash = hashNoBanco(id);
         var erro = assertThrows(RegraNegocioException.class,
-                () -> service.reemitirVerificacao(r.codigo(), "corr"));
+                () -> service.reemitirVerificacao(ultimoCodigo, "corr-4"));
 
         assertTrue(erro.getMessage().contains("Limite"));
+        assertThrows(RegraNegocioException.class, () -> criar("17171717100", "outro@aluno.edu.br"));
+        assertThrows(RegraNegocioException.class, () -> criar("88888888705", "R5@aluno.edu.br"));
+        assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
+        assertEquals(ultimoHash, hashNoBanco(id));
         assertEquals(3, reemissoesNoBanco(id));
-        assertEquals(1, contarOutbox("r5@aluno.edu.br"));
+        assertEquals(4, contarOutbox("r5@aluno.edu.br"));
+        assertEquals(1, contarSolicitacoes("17171717100"));
     }
 
     @Test
     void reemitir_naoReocupaIdentificadorTomadoPorNovaSolicitacao() {
         var antiga = criar("18181818199", "r6@aluno.edu.br");
         vencerToken24h(antiga.solicitacao().id());
-        var nova = criar("18181818199", "r6@aluno.edu.br"); // libera pela expiração e ocupa o índice parcial
+        jdbc.update("update solicitacoes_cadastro set status = 'EXPIRADA' where id = ?",
+                antiga.solicitacao().id());
+        var nova = criar("18181818199", "r6@aluno.edu.br");
 
         assertThrows(RegraNegocioException.class,
                 () -> service.reemitirVerificacao(antiga.codigo(), "corr"));
@@ -438,20 +536,22 @@ class SolicitacaoCadastroExpiracaoReemissaoIntegrationTest {
     // ---------- 4. atomicidade com a outbox ----------
 
     @Test
-    void falhaAoEnfileirarNaReemissao_desfazTudo_eMantemExpiradaComTokenAntigo() {
+    void falhaAoEnfileirarNaReemissao_desfazTudo_eMantemPendenteComTokenAntigo() {
         var r = criar("21212121244", "r9@aluno.edu.br");
         UUID id = r.solicitacao().id();
         vencerToken24h(id);
         assertThrows(RegraNegocioException.class, () -> service.verificarEmail(r.codigo()));
         String hash = hashNoBanco(id);
+        Instant vencimentoOriginal = vencimentoCodigoNoBanco(id);
         int antes = contarOutbox("r9@aluno.edu.br");
         doThrow(new IllegalStateException("falha simulada na outbox"))
                 .when(outbox).save(any(EmailOutbox.class));
 
         assertThrows(IllegalStateException.class, () -> service.reemitirVerificacao(r.codigo(), "corr"));
 
-        assertEquals("EXPIRADA", statusNoBanco(id));
+        assertEquals("PENDENTE_VERIFICACAO_EMAIL", statusNoBanco(id));
         assertEquals(hash, hashNoBanco(id));
+        assertEquals(vencimentoOriginal, vencimentoCodigoNoBanco(id));
         assertEquals(0, reemissoesNoBanco(id));
         assertEquals(antes, contarOutbox("r9@aluno.edu.br"));
 

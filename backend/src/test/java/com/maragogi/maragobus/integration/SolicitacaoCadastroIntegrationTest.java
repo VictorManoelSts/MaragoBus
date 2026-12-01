@@ -442,7 +442,7 @@ class SolicitacaoCadastroIntegrationTest {
     @Test
     void falhaNaValidacaoAcademicaDesfazExpiracaoFeitaNaMesmaTransacao() throws Exception {
         var solicitacao = solicitacaoService.solicitarCadastro(requestPadrao("12345678909", EMAIL), null);
-        jdbc.update("UPDATE solicitacoes_cadastro SET token_expira_em = now() - interval '1 hour' WHERE id = ?",
+        jdbc.update("UPDATE solicitacoes_cadastro SET expira_em = now() - interval '1 hour' WHERE id = ?",
                 solicitacao.id());
         jdbc.update("UPDATE pontos_embarque SET ativo = false WHERE id = ?", catalogo.pontoId());
 
@@ -901,8 +901,7 @@ class SolicitacaoCadastroIntegrationTest {
 
         assertThrows(RegraNegocioException.class, () ->
                 solicitacaoService.verificarEmail(abrirCodigo(r1.email())));
-        // Regressão A3: a marcação EXPIRADA não pode ser desfeita pelo rollback do erro.
-        assertEquals(StatusSolicitacaoCadastro.EXPIRADA,
+        assertEquals(StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL,
                 solicitacaoRepository.findById(r1.id()).orElseThrow().getStatus());
 
         var r2 = solicitacaoService.solicitarCadastro(

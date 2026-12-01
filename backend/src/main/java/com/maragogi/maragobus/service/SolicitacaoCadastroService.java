@@ -112,9 +112,9 @@ public class SolicitacaoCadastroService {
 
         Instant agora = agora();
 
-        // Solicitações PENDENTE já vencidas (token 24h / prazo 30 dias) deixam de ocupar CPF/e-mail.
+        // CPF/e-mail de solicitações pendentes só são liberados no vencimento definitivo.
         // O UPDATE é condicional e atômico; não toca AGUARDANDO_APROVACAO, APROVADA nem REJEITADA.
-        solicitacaoRepository.expirarPendentesVencidas(cpfLimpo, emailNormalizado, agora,
+        solicitacaoRepository.expirarPendentesDefinitivamenteVencidas(cpfLimpo, emailNormalizado, agora,
                 StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL, StatusSolicitacaoCadastro.EXPIRADA);
 
         // Unicidade inclusive contra usuários inativos e solicitações abertas
@@ -159,7 +159,7 @@ public class SolicitacaoCadastroService {
     }
 
     /**
-     * Verifica o e-mail. A transição para EXPIRADA é persistida em transação própria que confirma (commit) antes
+     * Verifica o e-mail. A expiração definitiva é persistida em transação própria que confirma (commit) antes
      * de o erro HTTP ser lançado; um rollback do erro não desfaz mais a marcação.
      */
     public SolicitacaoCadastroResponse verificarEmail(String tokenBruto) {
@@ -173,14 +173,16 @@ public class SolicitacaoCadastroService {
                     .orElseThrow(() -> new RecursoNaoEncontradoException("Token de verificação inválido."));
             Instant agora = agora();
 
-            if (solicitacao.getStatus() == StatusSolicitacaoCadastro.EXPIRADA) {
-                return Desfecho.falha(registrarExpiracao(solicitacao, agora));
-            }
-            if (solicitacao.getStatus() != StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL) {
+            var status = solicitacao.getStatus();
+            if (status != StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL
+                    && status != StatusSolicitacaoCadastro.EXPIRADA) {
                 throw new RegraNegocioException("Esta solicitação não está pendente de verificação de e-mail.");
             }
-            if (vencida(solicitacao, agora)) {
-                return Desfecho.falha(registrarExpiracao(solicitacao, agora));
+            if (prazoDefinitivoVencido(solicitacao, agora)) {
+                return Desfecho.falha(registrarExpiracaoDefinitiva(solicitacao));
+            }
+            if (status == StatusSolicitacaoCadastro.EXPIRADA || codigoVencido(solicitacao, agora)) {
+                throw new RegraNegocioException(MSG_TOKEN_EXPIRADO);
             }
 
             solicitacao.setStatus(StatusSolicitacaoCadastro.AGUARDANDO_APROVACAO);
@@ -194,7 +196,7 @@ public class SolicitacaoCadastroService {
     /**
      * Reemite o código de verificação de uma solicitação cujo código de 24h venceu. A posse do código vencido
      * identifica a solicitação (não há enumeração por CPF/e-mail). Gera novo token (apenas o hash é gravado),
-     * novo prazo de 24h e invalida o anterior ao trocar o hash. O prazo de 30 dias não é prorrogado.
+     * com validade de até 24h, limitada pelo prazo definitivo, e invalida o anterior ao trocar o hash.
      * Tudo (estado + outbox) é atômico: falha ao enfileirar desfaz a reemissão inteira.
      */
     public SolicitacaoCadastroResponse reemitirVerificacao(String tokenAntigoBruto, String correlationId) {
@@ -213,24 +215,25 @@ public class SolicitacaoCadastroService {
                         && status != StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL) {
                     throw new RegraNegocioException("Esta solicitação não permite reemissão do código.");
                 }
-                if (status == StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL && !vencida(solicitacao, agora)) {
-                    throw new RegraNegocioException("O código atual ainda é válido. Use-o ou aguarde o vencimento.");
+                if (prazoDefinitivoVencido(solicitacao, agora)) {
+                    return Desfecho.falha(registrarExpiracaoDefinitiva(solicitacao));
                 }
-                if (agora.isAfter(solicitacao.getExpiraEm())) {
-                    return Desfecho.falha(registrarExpiracao(solicitacao, agora));
+                if (!codigoVencido(solicitacao, agora)) {
+                    throw new RegraNegocioException("O código atual ainda é válido. Use-o ou aguarde o vencimento.");
                 }
                 if (solicitacao.getReemissoesVerificacao() >= MAX_REEMISSOES_VERIFICACAO) {
                     throw new RegraNegocioException(
-                            "Limite de reemissões atingido. Faça uma nova solicitação de cadastro.");
+                            "Limite de reemissões atingido. Aguarde a expiração da solicitação para iniciar outra.");
                 }
                 // Conta já criada ou identificador tomado por outra solicitação aberta: não reocupa o índice.
                 if (usuarioRepository.existsByCpf(solicitacao.getCpf())
                         || usuarioRepository.existsByEmailIgnoreCase(solicitacao.getEmail())) {
                     throw new RegraNegocioException("Já existe cadastro ou solicitação em andamento para este CPF ou e-mail.");
                 }
-                solicitacao.setStatus(StatusSolicitacaoCadastro.EXPIRADA); // fora do índice parcial durante a checagem
-                if (solicitacaoRepository.existsByCpfAndStatusIn(solicitacao.getCpf(), STATUS_ABERTOS)
-                        || solicitacaoRepository.existsByEmailIgnoreCaseAndStatusIn(solicitacao.getEmail(), STATUS_ABERTOS)) {
+                if (solicitacaoRepository.existsByCpfAndStatusInAndIdNot(
+                            solicitacao.getCpf(), STATUS_ABERTOS, solicitacao.getId())
+                        || solicitacaoRepository.existsByEmailIgnoreCaseAndStatusInAndIdNot(
+                            solicitacao.getEmail(), STATUS_ABERTOS, solicitacao.getId())) {
                     throw new RegraNegocioException("Já existe cadastro ou solicitação em andamento para este CPF ou e-mail.");
                 }
 
@@ -238,7 +241,9 @@ public class SolicitacaoCadastroService {
                 String tokenBruto = gerarTokenSeguro();
                 solicitacao.setStatus(StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL);
                 solicitacao.setTokenVerificacaoHash(sha256Hex(tokenBruto));
-                solicitacao.setTokenExpiraEm(agora.plus(VALIDADE_TOKEN_VERIFICACAO));
+                Instant validadeIndividual = agora.plus(VALIDADE_TOKEN_VERIFICACAO);
+                solicitacao.setTokenExpiraEm(validadeIndividual.isBefore(solicitacao.getExpiraEm())
+                        ? validadeIndividual : solicitacao.getExpiraEm());
                 solicitacao.setReemissoesVerificacao(solicitacao.getReemissoesVerificacao() + 1);
                 var salva = solicitacaoRepository.saveAndFlush(solicitacao);
 
@@ -258,27 +263,20 @@ public class SolicitacaoCadastroService {
                 protecaoEmail.proteger(token, TEMPLATE_VERIFICACAO_EMAIL, destinatario, correlacao), correlacao);
     }
 
-    private boolean vencida(SolicitacaoCadastro s, Instant agora) {
-        return agora.isAfter(s.getExpiraEm())
-                || s.getTokenExpiraEm() == null || agora.isAfter(s.getTokenExpiraEm());
+    private boolean prazoDefinitivoVencido(SolicitacaoCadastro s, Instant agora) {
+        return !agora.isBefore(s.getExpiraEm());
     }
 
-    /**
-     * Garante EXPIRADA (idempotente) e devolve o erro apropriado, para lançar após o commit. Vencida pelos 30 dias,
-     * descarta o hash do token (não há reemissão possível); vencida só pelo token de 24h, mantém o hash para o
-     * pedido de novo código.
-     */
-    private RegraNegocioException registrarExpiracao(SolicitacaoCadastro s, Instant agora) {
-        boolean prazoTotalVencido = agora.isAfter(s.getExpiraEm());
-        if (s.getStatus() != StatusSolicitacaoCadastro.EXPIRADA) {
-            s.setStatus(StatusSolicitacaoCadastro.EXPIRADA);
-        }
-        if (prazoTotalVencido) {
-            s.setTokenVerificacaoHash(null);
-            s.setTokenExpiraEm(null);
-        }
+    private boolean codigoVencido(SolicitacaoCadastro s, Instant agora) {
+        return s.getTokenExpiraEm() == null || !agora.isBefore(s.getTokenExpiraEm());
+    }
+
+    private RegraNegocioException registrarExpiracaoDefinitiva(SolicitacaoCadastro s) {
+        s.setStatus(StatusSolicitacaoCadastro.EXPIRADA);
+        s.setTokenVerificacaoHash(null);
+        s.setTokenExpiraEm(null);
         solicitacaoRepository.saveAndFlush(s);
-        return new RegraNegocioException(prazoTotalVencido ? MSG_SOLICITACAO_EXPIRADA : MSG_TOKEN_EXPIRADO);
+        return new RegraNegocioException(MSG_SOLICITACAO_EXPIRADA);
     }
 
     private Instant agora() {
@@ -303,8 +301,8 @@ public class SolicitacaoCadastroService {
         Instant agora = agora();
 
         if (solicitacao.getStatus() == StatusSolicitacaoCadastro.PENDENTE_VERIFICACAO_EMAIL) {
-            if (vencida(solicitacao, agora)) {
-                registrarExpiracao(solicitacao, agora); // persistido e commitado; o erro abaixo é lançado após o commit
+            if (prazoDefinitivoVencido(solicitacao, agora)) {
+                registrarExpiracaoDefinitiva(solicitacao); // persistido e commitado; o erro abaixo é lançado após o commit
             }
             return Desfecho.falha(new RegraNegocioException("Não é possível aprovar solicitação sem e-mail verificado."));
         }
