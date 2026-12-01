@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw, RouterHistory } from 'vue-router'
 import type { Pinia } from 'pinia'
 import type { Component } from 'vue'
+import { mockAuthAvailable } from '@maragobus/shared/auth/service'
 import { createAccessGuard } from '@maragobus/shared/auth/route-access'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 import { selectStudentDemo } from '@maragobus/shared/auth/student-demo'
@@ -24,7 +25,9 @@ const studentPages = {
 } satisfies Record<typeof studentNavigationItems[number]['name'], () => Promise<{ default: Component }>>
 
 const driverPages = {
-  'driver-reservations': () => import('../pages/DriverReservationsPage.vue'),
+  'driver-reservations': mockAuthAvailable
+    ? () => import('../pages/DriverReservationsPage.vue')
+    : () => import('../pages/DriverApiReservationsPage.vue'),
   'driver-warning-requests': () => import('../pages/DriverWarningRequestsPage.vue'),
   'driver-profile': () => import('../pages/DriverProfilePage.vue'),
 } satisfies Record<typeof driverNavigationItems[number]['name'], () => Promise<{ default: Component }>>
@@ -44,7 +47,8 @@ const routes: RouteRecordRaw[] = [
       path: item.path.slice(1),
       name: item.name,
       meta: { title: item.label },
-      component: studentPages[item.name],
+      component: mockAuthAvailable ? studentPages[item.name] : () => import('../pages/StudentApiReservationsPage.vue'),
+      props: mockAuthAvailable ? false : { view: item.name === 'reservations' ? 'history' : item.name },
     })),
   },
   { path: '/reservar', name: 'new-reservation', redirect: { name: 'home' } },
@@ -68,7 +72,7 @@ const routes: RouteRecordRaw[] = [
     ],
   },
 ]
-if (import.meta.env.DEV && !import.meta.env.PROD) {
+if (mockAuthAvailable) {
   routes.push({
     path: '/demo-aluno',
     redirect: to => ({
@@ -91,7 +95,7 @@ routes.push({ path: '/:pathMatch(.*)*', redirect: { name: 'home' } })
 
 export function createPortalRouter(history: RouterHistory = createWebHistory(import.meta.env.BASE_URL), pinia?: Pinia) {
   const router = createRouter({ history, routes })
-  if (import.meta.env.DEV && !import.meta.env.PROD) {
+  if (mockAuthAvailable) {
     router.beforeEach(async to => {
       if (to.name !== 'login' || window.location.hostname !== 'localhost') return
       const student = to.query['demo-aluno']

@@ -1,10 +1,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useStudentDemoStore } from '../stores/student-demo'
 
-export function useTransportClock() {
-  const demo = useStudentDemoStore()
+export function useTransportClock(demonstration = true) {
+  const demo = demonstration ? useStudentDemoStore() : undefined
   const wallClock = ref(new Date())
-  const reference = computed(() => demo.now(wallClock.value))
+  const reference = computed(() => demo?.now(wallClock.value) ?? wallClock.value)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function refresh() {
@@ -19,7 +19,7 @@ export function useTransportClock() {
     document.addEventListener('visibilitychange', refresh)
     refresh()
   })
-  watch(() => demo.scenario, refresh)
+  if (demo) watch(() => demo.scenario, refresh)
   onUnmounted(() => {
     clearTimeout(timer)
     document.removeEventListener('visibilitychange', refresh)

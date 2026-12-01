@@ -200,6 +200,7 @@ describe('Integração das páginas do aluno', () => {
     try {
       await wrapper.get('header [role="switch"]').trigger('click')
       await logout[0]?.trigger('click')
+      await flushPromises()
       expect(useSessionStore().authenticated).toBe(false)
       expect(redirect).toHaveBeenCalledWith('http://localhost:5173/login')
       expect(localStorage.getItem(key)).toBe('dark')
