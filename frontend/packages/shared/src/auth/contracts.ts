@@ -4,6 +4,7 @@ export interface SessionUser {
   id: string
   name: string
   role: AuthRole
+  passwordChangeRequired?: boolean
 }
 
 export interface AuthCredentials {

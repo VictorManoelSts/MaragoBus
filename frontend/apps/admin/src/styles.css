@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "@maragobus/shared/styles.css";
 @source "../../../packages/shared/src";
+@source "../../portal/src/pages/LoginPage.vue";
 
 @layer components {
   .admin-layout {

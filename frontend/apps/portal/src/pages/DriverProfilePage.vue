@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { UserRound } from '@lucide/vue'
 import { BaseBadge, BaseCard, MockSessionControls } from '@maragobus/shared'
-import { mockAuthAvailable } from '@maragobus/shared/auth/service'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 
 const session = useSessionStore()
@@ -43,6 +42,6 @@ const fields = computed(() => [
       </template>
     </BaseCard>
 
-    <MockSessionControls v-if="mockAuthAvailable" />
+    <MockSessionControls />
   </div>
 </template>

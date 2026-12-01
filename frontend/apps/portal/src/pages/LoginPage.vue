@@ -5,10 +5,12 @@ import prefeituraLogo from '../../../../logo-maragogi.png'
 import { cpfDigits, cpfError, formatCpf } from '../utils/cpf'
 import { useRouter } from 'vue-router'
 import { useSessionStore } from '@maragobus/shared/auth/session'
-import { mockAuthAvailable } from '@maragobus/shared/auth/service'
+import { ApiSessionError } from '@maragobus/shared/auth/api-session'
+import { realAuthAvailable, mockAuthAvailable } from '@maragobus/shared/auth/service'
 import { AuthError } from '@maragobus/shared/auth/contracts'
-import { authNavigation } from '@maragobus/shared/auth/navigation'
+import { authNavigation, profileDestination } from '@maragobus/shared/auth/navigation'
 
+const props = withDefaults(defineProps<{ application?: 'portal' | 'admin' }>(), { application: 'portal' })
 const session = useSessionStore()
 const router = useRouter()
 const submitting = ref(false)
@@ -17,6 +19,10 @@ const authFeedback = ref<HTMLElement | null>(null)
 
 const cpf = ref('')
 const password = ref('')
+const nextPassword = ref('')
+const available = mockAuthAvailable || realAuthAvailable
+const mustChange = computed(() => session.user?.passwordChangeRequired === true)
+const otherLogin = computed(() => props.application === 'admin' ? 'http://localhost:5173/login' : 'http://localhost:5174/login')
 const showPassword = ref(false)
 const cpfTouched = ref(false)
 const passwordTouched = ref(false)
@@ -65,19 +71,38 @@ async function submit(event: Event) {
     invalid.focus()
     return
   }
-  if (!mockAuthAvailable) {
+  if (!available) {
     submitting.value = false
     return
   }
   authMessage.value = ''
+  if (mustChange.value && !nextPassword.value) {
+    authMessage.value = 'Informe a nova senha.'
+    submitting.value = false
+    await nextTick()
+    authFeedback.value?.focus()
+    return
+  }
   try {
-    const user = await session.login({ cpf: cpf.value, password: password.value })
-    if (user) {
-      password.value = ''
+    const credentials = { cpf: cpf.value, password: password.value }
+    const user = mustChange.value
+      ? await session.changeRequiredPassword(credentials, nextPassword.value)
+      : await session.login(credentials)
+    if (!user || user.passwordChangeRequired) return
+    password.value = ''
+    nextPassword.value = ''
+    if (mockAuthAvailable) {
       await authNavigation.afterLogin(user.role, router)
+      return
+    }
+    const destination = profileDestination(user.role)
+    if (destination.application === props.application) await router.replace(destination.path)
+    else {
+      await session.logout().catch(() => {})
+      authNavigation.openExternal(destination.origin + '/login')
     }
   } catch (error) {
-    authMessage.value = error instanceof AuthError ? error.message : 'Não foi possível entrar. Tente novamente.'
+    authMessage.value = error instanceof AuthError || error instanceof ApiSessionError ? error.message : 'Não foi possível entrar. Tente novamente.'
     await nextTick()
     authFeedback.value?.focus()
   } finally {
@@ -95,7 +120,7 @@ async function submit(event: Event) {
           <BrandLogo class="w-full min-w-0" />
         </div>
         <h1 id="login-title" class="text-page">Bem-vindo</h1>
-        <p class="mt-2 text-body text-muted">Acesse sua conta no MaragoBus.</p>
+        <p class="mt-2 text-body text-muted">{{ mockAuthAvailable ? 'Modo demonstrativo local' : 'Acesse sua conta no MaragoBus.' }}</p>
       </header>
 
       <form class="grid gap-5" aria-labelledby="login-title" :aria-busy="submitting" novalidate @submit.prevent="submit">
@@ -137,15 +162,24 @@ async function submit(event: Event) {
             @click="showPassword = !showPassword"
           >{{ showPassword ? 'Ocultar senha' : 'Mostrar senha' }}</BaseButton>
         </div>
-        <div class="flex flex-wrap items-center justify-end gap-2 text-helper">
+        <template v-if="mustChange">
+          <p class="text-helper text-muted">Altere a senha para liberar o acesso à sua conta.</p>
+          <BaseInput id="new-password" v-model="nextPassword" label="Nova senha" type="password" autocomplete="new-password" required />
+        </template>
+        <div v-else class="flex flex-wrap items-center justify-end gap-2 text-helper">
           <button type="button" disabled aria-describedby="recovery-unavailable" class="min-h-11 cursor-not-allowed text-muted">
             Esqueci minha senha
           </button>
           <span id="recovery-unavailable" class="text-muted">Em breve</span>
         </div>
-        <p v-if="authMessage" ref="authFeedback" tabindex="-1" role="alert" class="text-helper text-content">{{ authMessage }}</p>
-        <p v-if="!mockAuthAvailable" role="status" class="text-helper text-muted">Autenticação indisponível neste ambiente.</p>
-        <BaseButton type="submit" class="w-full" :loading="submitting" :disabled="!mockAuthAvailable">Entrar</BaseButton>
+        <p v-if="authMessage || session.sessionMessage" ref="authFeedback" tabindex="-1" role="alert" class="text-helper text-content">{{ authMessage || session.sessionMessage }}</p>
+        <p v-if="!available" role="status" class="text-helper text-muted">Autenticação indisponível neste ambiente.</p>
+        <BaseButton type="submit" class="w-full" :loading="submitting" :disabled="!available || submitting">
+          {{ mustChange ? 'Alterar senha e entrar' : 'Entrar' }}
+        </BaseButton>
+        <a v-if="realAuthAvailable && !mustChange" :href="otherLogin" class="text-center text-helper text-muted">
+          {{ application === 'admin' ? 'Acesso ao Portal' : 'Acesso administrativo' }}
+        </a>
       </form>
     </BaseCard>
   </main>

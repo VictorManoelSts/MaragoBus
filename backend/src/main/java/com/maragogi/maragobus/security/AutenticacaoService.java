@@ -2,6 +2,7 @@ package com.maragogi.maragobus.security;
 
 import com.maragogi.maragobus.config.JwtConfig;
 import com.maragogi.maragobus.dto.usuario.AlteracaoSenhaRequest;
+import com.maragogi.maragobus.dto.usuario.SessaoUsuarioResponse;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.entity.SessaoAutenticada;
 import com.maragogi.maragobus.exception.RegraNegocioException;
@@ -176,6 +177,15 @@ public class AutenticacaoService {
                 List.of(new SimpleGrantedAuthority(autoridade)));
         autenticado.setDetails(new IdentidadeSessao(id, sessaoId));
         return autenticado;
+    }
+
+    @Transactional(readOnly = true)
+    public SessaoUsuarioResponse consultarSessao(IdentidadeSessao identidade) {
+        var usuario = usuarios.findById(identidade.usuarioId()).filter(Usuario::podeAutenticar)
+                .orElseThrow(AutenticacaoService::credenciaisInvalidas);
+        validarSessao(identidade.sessaoId(), usuario.getId());
+        return new SessaoUsuarioResponse(usuario.getId(), usuario.getNome(), usuario.getTipoUsuario(),
+                usuario.isAlteracaoSenhaObrigatoria());
     }
 
     public void validarSessao(UUID sessaoId, UUID usuarioId) {

@@ -66,6 +66,9 @@ public class CorsConfig {
                         .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
                         .requestMatchers(HttpMethod.POST, "/api/auth/alterar-senha")
                         .hasAuthority(AutenticacaoService.TROCA_SENHA_OBRIGATORIA)
+                        .requestMatchers(HttpMethod.GET, "/api/auth/session")
+                        .hasAnyAuthority("ROLE_ADMIN", "ROLE_ALUNO", "ROLE_MOTORISTA",
+                                AutenticacaoService.TROCA_SENHA_OBRIGATORIA)
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout-all")
                         .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")

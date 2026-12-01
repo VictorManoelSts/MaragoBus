@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { BaseCard, MockSessionControls } from '@maragobus/shared'
-import { mockAuthAvailable } from '@maragobus/shared/auth/service'
 
 defineProps<{ description?: string; showLogout?: boolean }>()
 </script>
@@ -11,6 +10,6 @@ defineProps<{ description?: string; showLogout?: boolean }>()
     <BaseCard>
       <p class="text-body text-muted">Esta funcionalidade administrativa será desenvolvida posteriormente.</p>
     </BaseCard>
-    <MockSessionControls v-if="showLogout && mockAuthAvailable" />
+    <MockSessionControls v-if="showLogout" />
   </div>
 </template>

@@ -1,6 +1,7 @@
 package com.maragogi.maragobus.controller;
 
 import com.maragogi.maragobus.dto.usuario.AlteracaoSenhaRequest;
+import com.maragogi.maragobus.dto.usuario.SessaoUsuarioResponse;
 import com.maragogi.maragobus.security.AutenticacaoService;
 import com.maragogi.maragobus.security.AutenticacaoService.IdentidadeSessao;
 import com.maragogi.maragobus.security.AutenticacaoService.Tokens;
@@ -18,6 +19,13 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class AuthController {
     private final AutenticacaoService autenticacao;
+
+    @GetMapping("/session")
+    public ResponseEntity<SessaoUsuarioResponse> consultarSessao(Authentication autenticado) {
+        var identidade = (IdentidadeSessao) autenticado.getDetails();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(autenticacao.consultarSessao(identidade));
+    }
 
     @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Tokens> login(@RequestBody LoginRequest dados) {

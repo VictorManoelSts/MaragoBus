@@ -1,6 +1,7 @@
-﻿import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw, RouterHistory } from 'vue-router'
 import type { Pinia } from 'pinia'
+import { realAuthAvailable } from '@maragobus/shared/auth/service'
 import { createAccessGuard } from '@maragobus/shared/auth/route-access'
 import { adminNavigationItems } from './admin-navigation'
 
@@ -33,6 +34,15 @@ const routes: RouteRecordRaw[] = [
     }),
   },
 ]
+if (realAuthAvailable) {
+  routes.unshift({
+    path: '/login',
+    name: 'admin-login',
+    meta: { requiresAuth: false, guestOnly: true, adminTitle: 'Entrar' },
+    component: () => import('../../../portal/src/pages/LoginPage.vue'),
+    props: { application: 'admin' },
+  })
+}
 if (import.meta.env.DEV) {
   routes.push({
     path: '/design-system',

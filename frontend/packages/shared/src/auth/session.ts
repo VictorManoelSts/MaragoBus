@@ -1,4 +1,5 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { ApiSessionError } from './api-session'
 import { defineStore } from 'pinia'
 import type { Pinia } from 'pinia'
 import { authService, mockAuthAvailable } from './service'
@@ -9,6 +10,7 @@ export const useSessionStore = defineStore('session', () => {
   const user = ref<SessionUser | null>(null)
   const authenticated = computed(() => isSessionUser(user.value))
   const pending = ref(false)
+  const sessionMessage = ref('')
   const ready = ref(false)
   // Impede que uma restauração assíncrona antiga reverta login/logout mais recentes.
   let revision = 0
@@ -24,12 +26,13 @@ export const useSessionStore = defineStore('session', () => {
           const restored = await authService.restore()
           if (current !== revision || pending.value) return
           if (restored !== null && !isSessionUser(restored)) {
-            authService.logout()
+            void Promise.resolve(authService.logout()).catch(() => {})
             user.value = null
           } else user.value = restored
-        } catch {
+        } catch (error) {
           if (current === revision) {
-            authService.logout()
+            if (user.value && error instanceof ApiSessionError) sessionMessage.value = error.message
+            void Promise.resolve(authService.logout()).catch(() => {})
             user.value = null
           }
         } finally {
@@ -43,12 +46,13 @@ export const useSessionStore = defineStore('session', () => {
   async function login(credentials: AuthCredentials) {
     if (pending.value) return null
     pending.value = true
+    sessionMessage.value = ''
     const current = ++revision
     try {
       loginTask = authService.login(credentials)
       const result = await loginTask
       if (current !== revision) {
-        authService.logout()
+        void Promise.resolve(authService.logout()).catch(() => {})
         return null
       }
       user.value = result
@@ -59,13 +63,41 @@ export const useSessionStore = defineStore('session', () => {
       loginTask = null
     }
   }
-  function logout() {
+  async function logout() {
     revision++
-    authService.logout()
     user.value = null
     ready.value = true
+    await authService.logout()
   }
-  return { user, authenticated, pending, ready, restore, login, logout }
+
+  async function changeRequiredPassword(credentials: AuthCredentials, next: string) {
+    if (!user.value?.passwordChangeRequired) return null
+    const current = revision
+    try {
+      await authService.changeRequiredPassword(credentials.password, next)
+    } catch (error) {
+      if (current === revision && error instanceof ApiSessionError && error.status === 401) user.value = null
+      throw error
+    }
+    if (current !== revision) return null
+    user.value = null
+    return login({ cpf: credentials.cpf, password: next })
+  }
+
+  async function request(path: string, init?: RequestInit) {
+    const current = revision
+    try {
+      return await authService.request(path, init)
+    } catch (error) {
+      if (current === revision && error instanceof ApiSessionError && error.status === 401) {
+        sessionMessage.value = error.message
+        user.value = null
+      }
+      throw error
+    }
+  }
+
+  return { user, authenticated, pending, ready, sessionMessage, restore, login, logout, changeRequiredPassword, request }
 })
 
 export function startSessionSync(pinia: Pinia, onChange?: () => void): () => void {
@@ -77,7 +109,11 @@ export function startSessionSync(pinia: Pinia, onChange?: () => void): () => voi
     if (before !== after) onChange?.()
   }
   restore()
-  if (!mockAuthAvailable) return () => {}
+  if (!mockAuthAvailable) {
+    return watch(() => Boolean(session.user), (active, previous) => {
+      if (previous && !active) onChange?.()
+    })
+  }
   window.addEventListener('focus', restore)
   document.addEventListener('visibilitychange', restore)
   const timer = window.setInterval(restore, 1000)

@@ -1,6 +1,7 @@
 package com.maragogi.maragobus.integration;
 
 import com.jayway.jsonpath.JsonPath;
+import com.maragogi.maragobus.config.JwtConfig;
 import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroRequest;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.enums.TipoUsuario;
@@ -12,6 +13,8 @@ import com.maragogi.maragobus.service.SolicitacaoCadastroService;
 import com.maragogi.maragobus.service.ProtecaoEmailAcaoConta;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,10 +27,16 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -57,8 +66,73 @@ class JwtPostgresIntegrationTest {
     @Autowired EmailOutboxRepository outbox;
     @Autowired ProtecaoEmailAcaoConta protecaoEmail;
     @Autowired JwtDecoder decoder;
+    @Autowired JwtEncoder encoder;
     @Value("${maragobus.jwt.secret-base64}") String chaveJwt;
     @MockitoSpyBean SessaoAutenticadaRepository sessoes;
+
+    @ParameterizedTest
+    @EnumSource(TipoUsuario.class)
+    void retornaApenasOsDadosDaSessaoAtual(TipoUsuario tipo) throws Exception {
+        var usuario = criar("3000000000" + tipo.ordinal(), tipo);
+        var token = entrar(usuario);
+        jdbc.update("update usuarios set nome = ? where id = ?", "Nome atualizado", usuario.getId());
+
+        mvc.perform(get("/api/auth/session").header("Authorization", "Bearer " + token.access()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$.id").value(usuario.getId().toString()))
+                .andExpect(jsonPath("$.nome").value("Nome atualizado"))
+                .andExpect(jsonPath("$.tipoUsuario").value(tipo.name()))
+                .andExpect(jsonPath("$.alteracaoSenhaObrigatoria").value(false));
+    }
+
+    @Test
+    void permiteConsultarSessaoRestritaSemLiberarOperacoesDoPerfil() throws Exception {
+        var usuario = criar("30000000003", TipoUsuario.ADMIN);
+        jdbc.update("update usuarios set alteracao_senha_obrigatoria = true where id = ?", usuario.getId());
+        var token = entrar(usuario);
+
+        mvc.perform(get("/api/auth/session").header("Authorization", "Bearer " + token.access()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tipoUsuario").value("ADMIN"))
+                .andExpect(jsonPath("$.alteracaoSenhaObrigatoria").value(true));
+        verificarAcesso(token, 403);
+        mvc.perform(get("/api/avisos").header("Authorization", "Bearer " + token.access()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void rejeitaSessaoSemJwtOuComJwtInvalidoOuExpirado() throws Exception {
+        mvc.perform(get("/api/auth/session")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/session").header("Authorization", "Bearer jwt.invalido"))
+                .andExpect(status().isUnauthorized());
+
+        var usuario = criar("30000000004", TipoUsuario.ALUNO);
+        var valido = entrar(usuario);
+        var expiracao = Instant.now().minusSeconds(120);
+        var claims = JwtClaimsSet.builder().issuer(JwtConfig.EMISSOR).subject(usuario.getId().toString())
+                .claim("sid", sessao(valido).toString()).issuedAt(expiracao.minus(JwtConfig.VALIDADE))
+                .expiresAt(expiracao).build();
+        var expirado = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
+        mvc.perform(get("/api/auth/session").header("Authorization", "Bearer " + expirado))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejeitaSessaoRevogadaOuDeUsuarioDesativado() throws Exception {
+        var usuario = criar("30000000005", TipoUsuario.MOTORISTA);
+        var revogado = entrar(usuario);
+        assertEquals(204, logout(revogado, "/api/auth/logout"));
+        mvc.perform(get("/api/auth/session").header("Authorization", "Bearer " + revogado.access()))
+                .andExpect(status().isUnauthorized());
+
+        var ativo = entrar(usuario);
+        jdbc.update("update usuarios set ativo = false where id = ?", usuario.getId());
+        mvc.perform(get("/api/auth/session").header("Authorization", "Bearer " + ativo.access()))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     void rotacionaERevogaSomenteAFamiliaDoReplay(CapturedOutput logs) throws Exception {
