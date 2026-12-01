@@ -15,6 +15,7 @@ import com.maragogi.maragobus.repository.*;
 import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.EventoReservaService;
 import com.maragogi.maragobus.service.ReservaService;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -66,6 +67,7 @@ class ReservaControllerTest {
     @MockitoBean private DataSemFuncionamentoRepository calendario;
     @MockitoBean private SuspensaoRepository suspensoes;
     @MockitoBean private EventoReservaService eventos;
+    @MockitoBean private EntityManager entityManager;
     @Autowired private Clock clock;
 
     @TestConfiguration(proxyBeanMethods = false)

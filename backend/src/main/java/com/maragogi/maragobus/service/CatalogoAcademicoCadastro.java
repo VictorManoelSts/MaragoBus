@@ -21,6 +21,11 @@ class CatalogoAcademicoCadastro {
     CursoOfertado buscarOfertaAtiva(UUID id) {
         var cursoOfertado = cursoOfertadoRepository.findById(id)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Curso ofertado não encontrado."));
+        validarOfertaAtiva(cursoOfertado);
+        return cursoOfertado;
+    }
+
+    static void validarOfertaAtiva(CursoOfertado cursoOfertado) {
         if (!cursoOfertado.isAtivo()) {
             throw new RegraNegocioException("O curso ofertado está inativo.");
         }
@@ -30,7 +35,6 @@ class CatalogoAcademicoCadastro {
         if (!cursoOfertado.getFaculdade().isAtivo()) {
             throw new RegraNegocioException("A faculdade está inativa.");
         }
-        return cursoOfertado;
     }
 
     PontoEmbarque buscarPontoAtivo(UUID id) {

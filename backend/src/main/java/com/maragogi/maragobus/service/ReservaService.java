@@ -21,10 +21,12 @@ import com.maragogi.maragobus.repository.PontoEmbarqueRepository;
 import com.maragogi.maragobus.repository.ReservaRepository;
 import com.maragogi.maragobus.repository.SuspensaoRepository;
 import com.maragogi.maragobus.repository.UsuarioRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.hibernate.Hibernate;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -54,23 +56,14 @@ public class ReservaService {
     private final RegrasTemporaisReserva regrasTemporais;
     private final Clock clock;
     private final EventoReservaService eventoReservaService;
+    private final EntityManager entityManager;
 
-    public ReservaService(UsuarioRepository usuarioRepository, PerfilAlunoRepository perfilAlunoRepository,
-                          ReservaRepository reservaRepository, PontoEmbarqueRepository pontoEmbarqueRepository,
-                          SuspensaoRepository suspensaoRepository,
-                          DataSemFuncionamentoRepository dataSemFuncionamentoRepository,
-                          RegrasTemporaisReserva regrasTemporais, Clock clock) {
-        this(usuarioRepository, perfilAlunoRepository, reservaRepository, pontoEmbarqueRepository,
-                suspensaoRepository, dataSemFuncionamentoRepository, regrasTemporais, clock, null);
-    }
-
-    @Autowired
     public ReservaService(UsuarioRepository usuarioRepository, PerfilAlunoRepository perfilAlunoRepository,
                           ReservaRepository reservaRepository, PontoEmbarqueRepository pontoEmbarqueRepository,
                           SuspensaoRepository suspensaoRepository,
                           DataSemFuncionamentoRepository dataSemFuncionamentoRepository,
                           RegrasTemporaisReserva regrasTemporais, Clock clock,
-                          EventoReservaService eventoReservaService) {
+                          EventoReservaService eventoReservaService, EntityManager entityManager) {
         this.usuarioRepository = usuarioRepository;
         this.perfilAlunoRepository = perfilAlunoRepository;
         this.reservaRepository = reservaRepository;
@@ -80,6 +73,7 @@ public class ReservaService {
         this.regrasTemporais = regrasTemporais;
         this.clock = clock.withZone(ZoneId.of("America/Maceio"));
         this.eventoReservaService = eventoReservaService;
+        this.entityManager = entityManager;
     }
 
     // O UUID é um argumento interno, não uma autorização. Autenticação continua pendente.
@@ -334,15 +328,26 @@ public class ReservaService {
 
     private Reserva construirReservaComSnapshot(Usuario aluno, PerfilAluno perfil, PontoEmbarque ponto, LocalDate data) {
         var oferta = perfil.getCursoOfertado();
+        // Releia a oferta sob lock antes de resolver os vínculos, que podem ter mudado.
+        if (oferta != null && oferta.getId() != null) {
+            entityManager.refresh(Hibernate.unproxy(oferta), LockModeType.PESSIMISTIC_READ);
+        }
         var faculdade = oferta == null ? null : oferta.getFaculdade();
         var curso = oferta == null ? null : oferta.getCurso();
         Integer semestre = perfil.getSemestreAtual();
         if (oferta == null || oferta.getId() == null || oferta.getModalidadeEnsino() == null
-                || faculdade == null || faculdade.getId() == null || faculdade.getNome() == null
-                || curso == null || curso.getId() == null || curso.getNome() == null
+                || faculdade == null || faculdade.getId() == null
+                || curso == null || curso.getId() == null
                 || semestre == null || semestre <= 0) {
             throw new RegraNegocioException("O aluno deve possuir vínculo acadêmico completo para reservar.");
         }
+        // Os locks compartilhados impedem desativação até a reserva e seu evento serem confirmados.
+        entityManager.refresh(Hibernate.unproxy(curso), LockModeType.PESSIMISTIC_READ);
+        entityManager.refresh(Hibernate.unproxy(faculdade), LockModeType.PESSIMISTIC_READ);
+        if (faculdade.getNome() == null || curso.getNome() == null) {
+            throw new RegraNegocioException("O aluno deve possuir vínculo acadêmico completo para reservar.");
+        }
+        CatalogoAcademicoCadastro.validarOfertaAtiva(oferta);
         return Reserva.builder()
                 .aluno(aluno)
                 .pontoEmbarque(ponto)

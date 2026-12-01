@@ -10,23 +10,32 @@ import com.maragogi.maragobus.enums.StatusReserva;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
+import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.CursoOfertadoService;
 import com.maragogi.maragobus.service.PontoEmbarqueService;
 import com.maragogi.maragobus.service.ReservaService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -35,13 +44,18 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import javax.sql.DataSource;
 import java.time.*;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"})
+@AutoConfigureMockMvc
 @Import({PostgresTestConfiguration.class, ReservaAdequacaoIntegrationTest.RelogioFixo.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReservaAdequacaoIntegrationTest {
@@ -102,6 +116,7 @@ class ReservaAdequacaoIntegrationTest {
     @Autowired DataSource dataSource;
     @Autowired PostgreSQLContainer postgres;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
 
     private TransactionTemplate transacao;
     private UUID alunoId;
@@ -145,6 +160,7 @@ class ReservaAdequacaoIntegrationTest {
     }
 
     private void limparBanco() {
+        jdbc.execute("truncate table eventos_reserva");
         leituras.deleteAllInBatch();
         avisos.deleteAllInBatch();
         historicoDistribuicoes.deleteAllInBatch();
@@ -219,10 +235,116 @@ class ReservaAdequacaoIntegrationTest {
         assertEquals(novaFaculdade.getId(), inativa.faculdadeId());
         assertEquals(ModalidadeEnsino.EAD, inativa.modalidadeEnsino());
         verificarReservaDaOferta(reserva.id(), ofertaId);
+        assertEquals(reserva.id(), reservaService.reservarProximaDataDisponivel(alunoId).id());
+        assertEquals(reserva.id(), reservaService.consultarHistorico(alunoId, 0, 10).getContent().getFirst().id());
+        assertEquals(1, contarEventos());
 
         cursoOfertadoService.reativar(ofertaId);
         assertTrue(cursoOfertadoService.buscarPorId(ofertaId).ativo());
         verificarReservaDaOferta(reserva.id(), ofertaId);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "oferta, O curso ofertado está inativo.",
+            "curso, O curso está inativo.",
+            "faculdade, A faculdade está inativa."
+    })
+    void deveRejeitarVinculoInativoViaHttpSemCriarReservaOuEvento(String vinculo, String mensagem) throws Exception {
+        transacao.executeWithoutResult(status -> {
+            var oferta = ofertas.findAll().getFirst();
+            switch (vinculo) {
+                case "oferta" -> cursoOfertadoService.desativar(oferta.getId());
+                case "curso" -> oferta.getCurso().setAtivo(false);
+                case "faculdade" -> oferta.getFaculdade().setAtivo(false);
+                default -> throw new AssertionError(vinculo);
+            }
+        });
+        var identidade = UsernamePasswordAuthenticationToken.authenticated(new AlunoAutenticado(alunoId), null,
+                List.of(new SimpleGrantedAuthority("ROLE_ALUNO")));
+
+        mvc.perform(post("/api/reservas").with(authentication(identidade)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pontoEmbarqueId\":\"%s\"}".formatted(pontoId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(mensagem));
+
+        assertEquals(0, reservas.count());
+        assertEquals(0, contarEventos());
+    }
+
+    @Test
+    void deveReverterCriacaoQuandoPostgresRejeitaEvento() {
+        jdbc.execute("""
+                alter table eventos_reserva add constraint teste_rejeitar_criacao
+                check (tipo_evento <> 'CRIACAO')
+                """);
+        try {
+            assertThrows(DataIntegrityViolationException.class,
+                    () -> reservaService.reservarProximaDataDisponivel(alunoId));
+            assertEquals(0, reservas.count());
+            assertEquals(0, contarEventos());
+        } finally {
+            jdbc.execute("alter table eventos_reserva drop constraint teste_rejeitar_criacao");
+        }
+        var reserva = reservaService.reservarProximaDataDisponivel(alunoId);
+        cursoOfertadoService.desativar(ofertas.findAll().getFirst().getId());
+        assertEquals(StatusReserva.CANCELADA_PELO_ALUNO, reservaService.cancelar(alunoId, reserva.id()).statusReserva());
+        assertEquals(2, contarEventos());
+        assertThrows(RegraNegocioException.class, () -> reservaService.reservarProximaDataDisponivel(alunoId));
+        assertEquals(1, reservas.count());
+        assertEquals(2, contarEventos());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deveSerializarDesativacaoDaOfertaENovaReserva(boolean reservaPrimeiro) throws Exception {
+        var ofertaId = ofertas.findAll().getFirst().getId();
+        var segundoPid = new CompletableFuture<Integer>();
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var segundaOperacao = transacao.execute(status -> {
+                int primeiroPid = jdbc.queryForObject("select pg_backend_pid()", Integer.class);
+                if (reservaPrimeiro) {
+                    reservaService.reservarProximaDataDisponivel(alunoId);
+                } else {
+                    cursoOfertadoService.desativar(ofertaId);
+                    ofertas.flush();
+                }
+                var futuro = executor.submit(() -> transacao.executeWithoutResult(segundoStatus -> {
+                    segundoPid.complete(jdbc.queryForObject("select pg_backend_pid()", Integer.class));
+                    if (reservaPrimeiro) {
+                        cursoOfertadoService.desativar(ofertaId);
+                    } else {
+                        var erro = assertThrows(RegraNegocioException.class,
+                                () -> reservaService.reservarProximaDataDisponivel(alunoId));
+                        assertEquals("O curso ofertado está inativo.", erro.getMessage());
+                        segundoStatus.setRollbackOnly();
+                    }
+                }));
+                aguardarBloqueio(segundoPid, primeiroPid);
+                return futuro;
+            });
+            segundaOperacao.get(10, TimeUnit.SECONDS);
+        }
+        assertFalse(cursoOfertadoService.buscarPorId(ofertaId).ativo());
+        assertEquals(reservaPrimeiro ? 1 : 0, reservas.count());
+        assertEquals(reservaPrimeiro ? 1 : 0, contarEventos());
+    }
+
+    private void aguardarBloqueio(CompletableFuture<Integer> segundoPid, int primeiroPid) {
+        int pid = segundoPid.orTimeout(5, TimeUnit.SECONDS).join();
+        long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < limite) {
+            if (Boolean.TRUE.equals(jdbc.queryForObject(
+                    "select ? = any(pg_blocking_pids(?))", Boolean.class, primeiroPid, pid))) {
+                return;
+            }
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25));
+        }
+        fail("A segunda operação não aguardou o lock da primeira transação.");
+    }
+
+    private long contarEventos() {
+        return jdbc.queryForObject("select count(*) from eventos_reserva", Long.class);
     }
 
     private void verificarReservaDaOferta(UUID reservaId, UUID ofertaId) {

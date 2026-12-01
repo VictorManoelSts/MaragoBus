@@ -7,6 +7,7 @@ import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.*;
 import com.maragogi.maragobus.exception.*;
 import com.maragogi.maragobus.repository.*;
+import jakarta.persistence.EntityManager;
 import jakarta.validation.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,6 +31,8 @@ class ReservaServiceTest {
     @Mock PontoEmbarqueRepository pontos;
     @Mock SuspensaoRepository suspensoes;
     @Mock DataSemFuncionamentoRepository datasSemFuncionamento;
+    @Mock EntityManager entityManager;
+    @Mock EventoReservaService eventos;
     private static ValidatorFactory validatorFactory;
     private final Usuario aluno = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(TipoUsuario.ALUNO).build();
     private final PontoEmbarque ponto = PontoEmbarque.builder().id(UUID.randomUUID()).nome("Centro").build();
@@ -48,7 +51,7 @@ class ReservaServiceTest {
     private ReservaService service(String agora) {
         Clock clock = Clock.fixed(LocalDateTime.parse(agora).atZone(ZoneId.of("America/Maceio")).toInstant(), ZoneOffset.UTC);
         var service = new ReservaService(usuarios, perfis, reservas, pontos, suspensoes,
-                datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock);
+                datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock, eventos, entityManager);
         var factory = new ProxyFactory(service);
         factory.addAdvice(new MethodValidationInterceptor(validatorFactory.getValidator()));
         return (ReservaService) factory.getProxy();
@@ -101,6 +104,30 @@ class ReservaServiceTest {
         ordem.verify(suspensoes).existsSuspensaoVigenteParaData(aluno.getId(), data);
         ordem.verify(reservas).existsByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), data, StatusReserva.CONFIRMADA);
         ordem.verify(reservas).save(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "oferta, O curso ofertado está inativo.",
+            "curso, O curso está inativo.",
+            "faculdade, A faculdade está inativa."
+    })
+    void deveRejeitarNovaReservaComVinculoInativo(String vinculo, String mensagem) {
+        perfilDisponivel();
+        switch (vinculo) {
+            case "oferta" -> oferta.setAtivo(false);
+            case "curso" -> curso.setAtivo(false);
+            case "faculdade" -> faculdade.setAtivo(false);
+            default -> throw new AssertionError(vinculo);
+        }
+        var servico = service("2026-10-09T17:00:00");
+        assertEquals(mensagem, assertThrows(RegraNegocioException.class,
+                () -> servico.cadastrar(aluno.getId(), dados)).getMessage());
+        assertEquals(mensagem, assertThrows(RegraNegocioException.class,
+                () -> servico.reservarProximaDataDisponivel(aluno.getId())).getMessage());
+        semPersistencia();
+        verify(reservas, never()).saveAndFlush(any());
+        verifyNoInteractions(eventos);
     }
 
     @Test void deveRejeitarReservaSemVinculoAcademicoCompleto() {
@@ -507,7 +534,7 @@ class ReservaServiceTest {
         when(clock.getZone()).thenReturn(ZoneId.of("America/Maceio"));
         when(clock.instant()).thenReturn(Instant.parse("2026-10-10T02:59:59Z"), Instant.parse("2026-10-10T03:00:00Z"));
         var servico = new ReservaService(usuarios, perfis, reservas, pontos, suspensoes,
-                datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock);
+                datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock, null, entityManager);
         when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
         var painel = servico.consultarPainel(aluno.getId());
         assertNull(painel.reservaAtual()); assertNull(painel.proximaReserva());
