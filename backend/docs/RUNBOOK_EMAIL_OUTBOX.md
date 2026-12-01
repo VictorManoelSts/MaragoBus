@@ -46,7 +46,7 @@ LIMIT 100;
 
 `SMTP` indica erro de entrega com retentativa agendada. `LIMITE_TENTATIVAS` indica que o orçamento terminou, inclusive em processamento interrompido. `TOKEN_INVALIDO` cobre token expirado, revogado, consumido ou ausente. `ENVELOPE_INVALIDO` indica falha de validação criptográfica ou de formato. `FALHA_LEGADA` identifica estado terminal convertido pela migration. Os estados terminais removem o envelope e o destinatário. As mensagens do worker registram somente identificadores e contadores operacionais, sem exceções SMTP. Mantenha desativados o trace de protocolo SMTP e o log de parâmetros SQL.
 
-O cadastro público retorna HTTP 503 se a chave de criptografia estiver ausente. Mensagens de verificação gravadas antes da correção tinham apenas metadados e terminam com `ENVELOPE_INVALIDO`. O hash da solicitação é unidirecional e o código dessas mensagens é irrecuperável. O encerramento da mensagem na outbox não encerra a solicitação, que pode continuar bloqueando um novo cadastro para o mesmo CPF ou e-mail.
+A solicitação de cadastro e a reemissão do código retornam HTTP 503 se a chave de criptografia estiver ausente. Mensagens de verificação gravadas antes da correção tinham apenas metadados e terminam com `ENVELOPE_INVALIDO`. O hash da solicitação é unidirecional e o código dessas mensagens é irrecuperável. O encerramento da mensagem na outbox não altera a solicitação. Ao receber um novo pedido, o cadastro público libera o CPF e o e-mail de solicitações pendentes vencidas.
 
 ## Recuperação após interrupção
 

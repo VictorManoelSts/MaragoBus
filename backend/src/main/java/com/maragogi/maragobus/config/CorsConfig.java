@@ -58,7 +58,7 @@ public class CorsConfig {
                         .accessDeniedHandler(acessoNegado))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/solicitacoes-cadastro",
-                                "/api/solicitacoes-cadastro/verificar-email",
+                                "/api/solicitacoes-cadastro/verificar-email", "/api/solicitacoes-cadastro/reemitir-verificacao",
                                 "/api/auth/recuperacao-senha", "/api/auth/recuperacao-senha/confirmacao",
                                 "/api/auth/verificacao-email/confirmacao", "/api/auth/alteracao-email/confirmacao",
                                 "/api/auth/ativacao/confirmacao").permitAll()

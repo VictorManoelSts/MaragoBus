@@ -1,6 +1,7 @@
 package com.maragogi.maragobus.controller;
 
 import com.maragogi.maragobus.dto.cadastro.DecisaoSolicitacaoCadastroRequest;
+import com.maragogi.maragobus.dto.cadastro.ReemissaoVerificacaoRequest;
 import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroRequest;
 import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroResponse;
 import com.maragogi.maragobus.exception.GlobalExceptionHandler;
@@ -33,6 +34,18 @@ public class SolicitacaoCadastroController {
     @PostMapping("/verificar-email")
     public SolicitacaoCadastroResponse verificarEmail(@RequestParam String token) {
         return service.verificarEmail(token);
+    }
+
+    /**
+     * Reemite o código de verificação de uma solicitação cujo código de 24h expirou. A posse do código vencido
+     * é a prova de titularidade; o novo código segue pela outbox (entrega por e-mail: card A1).
+     */
+    @PostMapping("/reemitir-verificacao")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public SolicitacaoCadastroResponse reemitirVerificacao(
+            @Valid @RequestBody ReemissaoVerificacaoRequest request,
+            @RequestHeader(value = GlobalExceptionHandler.HEADER_CORRELATION_ID, required = false) String correlationId) {
+        return service.reemitirVerificacao(request.token(), correlationId);
     }
 
     @PostMapping("/{id}/aprovar")
