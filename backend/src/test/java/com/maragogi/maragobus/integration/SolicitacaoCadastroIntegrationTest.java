@@ -176,6 +176,9 @@ class SolicitacaoCadastroIntegrationTest {
 
         assertThrows(RegraNegocioException.class, () ->
                 solicitacaoService.verificarEmail(r1.tokenVerificacaoBruto()));
+        // Regressão A3: a marcação EXPIRADA não pode ser desfeita pelo rollback do erro.
+        assertEquals(StatusSolicitacaoCadastro.EXPIRADA,
+                solicitacaoRepository.findById(r1.solicitacao().id()).orElseThrow().getStatus());
 
         var r2 = solicitacaoService.solicitarCadastro(
                 requestPadrao("33344455566", "solexp@aluno.edu.br"), "corr-exp-30d");
@@ -186,6 +189,9 @@ class SolicitacaoCadastroIntegrationTest {
 
         assertThrows(RegraNegocioException.class, () ->
                 solicitacaoService.verificarEmail(r2.tokenVerificacaoBruto()));
+        var expirada30d = solicitacaoRepository.findById(r2.solicitacao().id()).orElseThrow();
+        assertEquals(StatusSolicitacaoCadastro.EXPIRADA, expirada30d.getStatus());
+        assertNull(expirada30d.getTokenVerificacaoHash());
     }
 
     @Test

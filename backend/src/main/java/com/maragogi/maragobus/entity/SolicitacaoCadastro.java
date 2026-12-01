@@ -69,6 +69,10 @@ public class SolicitacaoCadastro {
     @Column(name = "usuario_criado_id")
     private UUID usuarioCriadoId;
 
+    @Builder.Default
+    @Column(name = "reemissoes_verificacao", nullable = false)
+    private int reemissoesVerificacao = 0;
+
     @Version
     private Long versao;
 }
