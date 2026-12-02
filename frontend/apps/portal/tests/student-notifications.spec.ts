@@ -151,7 +151,7 @@ describe('Isolamento das operações de avisos', () => {
 
     expect(store.notifications).toMatchObject([{ id: 'sucesso', read: true }, { id: 'falha', read: false }])
     expect(store.unreadCount).toBe(1)
-    expect(store.error).toBe('Falha parcial')
+    expect(store.error).toBe('Não foi possível marcar todos os avisos como lidos.')
   })
 
   it('preserva a leitura confirmada quando uma listagem iniciada antes da confirmação termina depois', async () => {
@@ -533,7 +533,8 @@ describe('Integração de avisos do aluno com a API', () => {
 
     await wrapper.get(bellSelector).trigger('click')
     const panel = wrapper.get(panelSelector)
-    expect(panel.get('[role="alert"]').text()).toContain('Falha de rede ao consultar avisos')
+    expect(panel.get('[role="alert"]').text()).toContain('Não foi possível carregar os avisos.')
+    expect(panel.get('[role="alert"]').text()).not.toContain('Falha de rede ao consultar avisos')
 
     await panel.findAll('button').find(b => b.text().includes('Tentar novamente'))!.trigger('click')
     await flushPromises()

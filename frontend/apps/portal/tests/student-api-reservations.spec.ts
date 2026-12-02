@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { ApiSessionError } from '@maragobus/shared/auth/api-session'
 
 vi.mock('@maragobus/shared/auth/service', async importOriginal => ({
   ...await importOriginal<typeof import('@maragobus/shared/auth/service')>(),
@@ -68,7 +69,9 @@ it('cria com o UUID padrão, consulta novamente a API e atualiza o comprovante a
 it('mostra o conflito de janela informado pelo servidor sem criar reserva local', async () => {
   const { store, request } = await setup()
   request.mockResolvedValueOnce(Response.json(profile)).mockResolvedValueOnce(panel())
-    .mockResolvedValueOnce(Response.json({ detail: 'Nenhuma janela de reservas está aberta no momento.' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({
+      codigo: 'CONFLITO_NEGOCIO', mensagem: 'Nenhuma janela de reservas está aberta no momento.',
+    }, { status: 409 }))
   await store.load('home')
   expect(await store.create()).toBe(false)
   expect(store.actionError).toContain('Nenhuma janela')
@@ -108,7 +111,7 @@ it('orienta a alteração quando a API devolve uma reserva existente com outro p
 
 it.each([[401, 'Sessão'], [403, 'permissão'], [0, 'conexão']])('apresenta erro %s', async (status, message) => {
   const { store, request } = await setup()
-  if (status === 0) request.mockRejectedValueOnce(new TypeError('network'))
+  if (status === 0) request.mockRejectedValueOnce(new ApiSessionError(0, 'Falha de conexão com a API.'))
   else request.mockResolvedValueOnce(new Response(null, { status }))
   await store.load('history')
   expect(store.errors.history).toContain(message)

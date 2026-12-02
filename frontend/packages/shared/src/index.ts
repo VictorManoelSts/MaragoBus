@@ -29,3 +29,4 @@ export {
   type AvisosClient,
   type AvisosHttpClientOptions,
 } from './api/avisos'
+export { HttpError, httpErrorMessage, readApiJson } from './api/http-error'

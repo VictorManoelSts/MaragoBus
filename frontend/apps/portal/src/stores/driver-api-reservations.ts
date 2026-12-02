@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { ApiSessionError } from '@maragobus/shared/auth/api-session'
+import { httpErrorMessage, readApiJson } from '@maragobus/shared'
 import { mockAuthAvailable } from '@maragobus/shared/auth/service'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 
@@ -48,14 +48,6 @@ interface PassengerFilters {
 
 type Resource = 'summary' | 'passengers'
 
-function errorMessage(status: number, detail?: string) {
-  if (status === 401) return 'Sessão expirada. Entre novamente.'
-  if (status === 403) return 'Você não tem permissão para consultar as reservas.'
-  if (status === 409 && detail) return detail
-  if (status === 0) return 'Não foi possível estabelecer conexão com a API. Tente novamente.'
-  return 'Não foi possível consultar as reservas. Tente novamente.'
-}
-
 export const useDriverApiReservations = defineStore('driver-api-reservations', () => {
   const session = useSessionStore()
   const owner = computed(() => !mockAuthAvailable && session.user?.role === 'driver'
@@ -85,20 +77,10 @@ export const useDriverApiReservations = defineStore('driver-api-reservations', (
     loading[resource] = true
     errors[resource] = ''
     try {
-      const response = await session.request(path)
-      if (!response.ok) {
-        const problem = response.status === 409 ? await response.json().catch(() => null) : null
-        throw new ApiSessionError(response.status, errorMessage(response.status,
-          typeof problem?.detail === 'string' ? problem.detail : undefined))
-      }
-      const data = await response.json() as T
+      const data = await readApiJson<T>(await session.request(path))
       if (requests[resource] === current) apply(data)
     } catch (error) {
-      if (requests[resource] === current) {
-        errors[resource] = error instanceof ApiSessionError
-          ? error.status === 409 ? error.message : errorMessage(error.status)
-          : errorMessage(error instanceof SyntaxError ? 502 : 0)
-      }
+      if (requests[resource] === current) errors[resource] = httpErrorMessage(error)
     } finally {
       if (requests[resource] === current) loading[resource] = false
     }

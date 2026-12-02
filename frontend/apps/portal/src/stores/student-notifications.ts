@@ -1,6 +1,6 @@
 import { computed, getCurrentInstance, inject, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { AvisosApiError, type AvisoAlunoResponse, type EscopoAviso } from '@maragobus/shared'
+import { httpErrorMessage, type AvisoAlunoResponse, type EscopoAviso } from '@maragobus/shared'
 import { studentDemoSelection } from '@maragobus/shared/auth/student-demo'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 import { getDemonstrationNotices } from '../mocks/student-notifications'
@@ -29,12 +29,6 @@ function mapApiNotice(item: AvisoAlunoResponse): StudentNotificationItem {
     collegeName: item.faculdadeDestinoNome,
     readAt: item.dataHoraLeitura,
   }
-}
-
-function resolveErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof AvisosApiError) return err.detail || err.message || fallback
-  if (err instanceof Error && err.message) return err.message
-  return fallback
 }
 
 export const useStudentNotificationsStore = defineStore('student-notifications', () => {
@@ -108,7 +102,7 @@ export const useStudentNotificationsStore = defineStore('student-notifications',
         apiItems.value = []
         error.value = null
       } else {
-        error.value = resolveErrorMessage(err, 'Não foi possível carregar os avisos.')
+        error.value = httpErrorMessage(err, 'Não foi possível carregar os avisos.')
       }
     } finally {
       if (isCurrent()) {
@@ -148,7 +142,7 @@ export const useStudentNotificationsStore = defineStore('student-notifications',
       if (loading.value) confirmedDuringRefresh.set(id, reading)
       apiItems.value = apiItems.value.map(item => item.id === id ? { ...item, ...reading } : item)
     } catch (err) {
-      if (revision === sessionRevision.value) error.value = resolveErrorMessage(err, fallback)
+      if (revision === sessionRevision.value) error.value = httpErrorMessage(err, fallback)
     } finally {
       if (revision === sessionRevision.value) pendingReadIds.value.delete(id)
     }
