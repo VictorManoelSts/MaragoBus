@@ -106,6 +106,13 @@ class AuditoriaAdministrativaServiceTest {
                 "cpf: 12345678901", "corr-cpf-2"
         ));
 
+        assertThrows(RegraNegocioException.class, () -> service.registrarAcaoAdmin(
+                TipoAcaoAuditoriaAdministrativa.APROVACAO_SOLICITACAO_CADASTRO,
+                "SolicitacaoCadastro", id, adminId,
+                "Dados conferidos",
+                "usuarioId=deadbeef-abcd-4abc-8abc-a12345678901; cpf: 12345678901", "corr-cpf-3"
+        ));
+
         verifyNoInteractions(repository);
     }
 
