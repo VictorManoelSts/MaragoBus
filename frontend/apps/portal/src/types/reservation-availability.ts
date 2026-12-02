@@ -17,4 +17,3 @@ export interface ReservationWindow {
 export type ReservationAvailability =
   | { status: 'open'; window: ReservationWindow }
   | { status: 'waiting'; nextWindow: ReservationWindow }
-  | { status: 'no-service'; closure: TransportClosure; nextWindow: ReservationWindow }

@@ -57,7 +57,11 @@ describe('Store de reservas simuladas', () => {
     const store = useReservationsStore()
     expect(store.confirm(request).status).toBe('confirmed')
     const first = store.findConfirmed(request.travelDate)
-    expect(store.confirm({ ...request, boardingPointId: 'demo-north' }).status).toBe('duplicate')
+    expect(store.confirm(request)).toEqual({ status: 'confirmed', reservation: first })
+    expect(store.confirm({ ...request, boardingPointId: 'demo-north' })).toMatchObject({
+      status: 'point-conflict', message: expect.stringContaining('alteração de ponto'),
+    })
+    expect(store.studentReservations).toHaveLength(1)
     expect(store.findConfirmed(request.travelDate)).toBe(first)
     expect(first?.boardingPointId).toBe('demo-center')
 
@@ -80,11 +84,11 @@ describe('Store de reservas simuladas', () => {
     stop()
   })
 
-  it('impede data bloqueada e aplica o comportamento conservador após interrupção', () => {
+  it('impede data bloqueada e aceita viagem após interrupção', () => {
     const store = useReservationsStore()
     expect(store.confirm({ ...request, closures: [{ date: '2026-11-16' }] }).status).toBe('unavailable')
-    expect(store.confirm({ ...request, closures: [{ date: '2026-11-13' }] }).status).toBe('unavailable')
     expect(store.studentReservations).toHaveLength(0)
+    expect(store.confirm({ ...request, closures: [{ date: '2026-11-13' }] }).status).toBe('confirmed')
   })
 
   it('impede ponto desconhecido, faculdade ausente e sessão sem perfil de aluno', async () => {
@@ -152,7 +156,44 @@ describe('Store de reservas simuladas', () => {
     const cancelled = store.studentReservations[0]
     expect(store.cancel(id)).toBe('already-cancelled')
     expect(store.studentReservations[0]).toBe(cancelled)
-    expect(store.confirm(request).status).toBe('duplicate')
+    vi.setSystemTime(new Date('2026-11-16T14:00:00Z'))
+    expect(store.confirm(request).status).toBe('unavailable')
+  })
+
+  it('recria dentro da janela com novo UUID e preserva o cancelamento e seus snapshots', () => {
+    const store = useReservationsStore()
+    expect(store.findReservation(request.travelDate)).toBeUndefined()
+    expect(store.confirm(request).status).toBe('confirmed')
+    const first = store.findConfirmed(request.travelDate)!
+    expect(store.cancel(first.id)).toBe('cancelled')
+    const cancelled = store.findReservation(request.travelDate)!
+    expect(cancelled).toEqual({ ...first, status: 'cancelled', cancelledAt: '2026-11-16T13:59:00.000Z' })
+    expect(store.confirm({
+      ...request, boardingPointId: 'demo-north', context: { ...request.context, college: 'Nova faculdade' },
+    }).status).toBe('confirmed')
+    const recreated = store.findConfirmed(request.travelDate)!
+    expect(recreated.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+    expect(recreated.id).not.toBe(first.id)
+    expect(recreated).toMatchObject({ college: 'Nova faculdade', boardingPointId: 'demo-north' })
+    expect(store.getHomeSummary(request.travelDate).currentReservation).toBe(recreated)
+    expect(store.cancel(first.id)).toBe('already-cancelled')
+    expect(store.studentReservations).toEqual([cancelled, recreated])
+    expect(store.studentReservations[0]).toBe(cancelled)
+    expect(store.cancel(recreated.id)).toBe('cancelled')
+    expect(store.findReservation(request.travelDate)?.id).toBe(recreated.id)
+  })
+
+  it('preserva a confirmada quando o calendário desloca a abertura para o futuro', () => {
+    const store = useReservationsStore()
+    const closures = [{ date: '2026-11-13' }]
+    vi.setSystemTime(new Date('2026-11-12T20:00:00Z'))
+    expect(store.confirm({ ...request, closures }).status).toBe('confirmed')
+    const original = store.findConfirmed(request.travelDate)
+    expect(store.confirm(request).status).toBe('unavailable')
+    expect(store.findConfirmed(request.travelDate)).toBe(original)
+    vi.setSystemTime(new Date('2026-11-13T20:00:00Z'))
+    expect(store.confirm(request)).toEqual({ status: 'confirmed', reservation: original })
+    expect(store.studentReservations).toHaveLength(1)
   })
 
   it('ignora futuras canceladas no aviso da página inicial', () => {

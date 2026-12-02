@@ -27,6 +27,7 @@ interface ReservationConfirmation {
 
 export interface StudentReservation extends ReservationConfirmation {
   id: string
+  pontoEmbarqueId: string
   pontoEmbarqueNome: string | null
   faculdadeNome: string | null
   cursoNome: string | null
@@ -133,7 +134,7 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
     else await loadHistory(page.value.number)
   }
 
-  async function mutate(kind: 'create' | 'cancel', path: string, init: RequestInit) {
+  async function mutate(kind: 'create' | 'cancel', path: string, init: RequestInit, requestedPoint?: string) {
     if (!owner.value || action.value) return false
     const current = generation
     action.value = kind
@@ -147,7 +148,12 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
         if (panel.value.proximaReserva?.dataUtilizacao === saved.dataUtilizacao) panel.value.proximaReserva = null
       }
       await Promise.all([loadPanel(), loadHistory(kind === 'create' ? 0 : page.value.number)])
-      return current === generation
+      if (current !== generation) return false
+      if (requestedPoint && saved.statusReserva === 'CONFIRMADA' && saved.pontoEmbarqueId !== requestedPoint) {
+        actionError.value = 'A reserva está confirmada com outro ponto. Para escolher outro ponto, use a alteração de ponto da reserva.'
+        return false
+      }
+      return true
     } catch (error) {
       if (current === generation) actionError.value = errorMessage(error)
       return false
@@ -166,7 +172,7 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pontoEmbarqueId }),
-    })
+    }, pontoEmbarqueId)
   }
 
   function cancel(id: string) {
