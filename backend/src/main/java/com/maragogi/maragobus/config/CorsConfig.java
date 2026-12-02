@@ -79,7 +79,7 @@ public class CorsConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout-all")
                         .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
-                        .requestMatchers("/api/alunos/me/perfil", "/api/reservas", "/api/reservas/**",
+                        .requestMatchers("/api/alunos/me/perfil", "/api/alunos/distribuicao", "/api/reservas", "/api/reservas/**",
                                 "/api/avisos/aluno", "/api/avisos/*/leitura").hasRole("ALUNO")
                         .requestMatchers("/api/motorista/**").hasRole("MOTORISTA")
                         .requestMatchers(HttpMethod.GET, "/api/admin/distribuicoes/**").hasRole("ADMIN")

@@ -99,6 +99,37 @@ O comprovante de criação contém `id`, `alunoId`, `dataUtilizacao`, `dataHoraR
 - Repetir a criação na mesma janela para o mesmo aluno com reserva confirmada retorna a reserva existente. Para mudar de ponto, use o PATCH. Repetir o cancelamento pelo titular de uma reserva já cancelada pelo aluno retorna o estado existente.
 - Para criar, o aluno precisa de perfil e vínculo acadêmico ativo e estar sem suspensão vigente para a data. O ponto informado deve estar ativo.
 
+## Distribuição publicada para o aluno
+
+`GET /api/alunos/distribuicao` (ALUNO) consulta a última publicação da distribuição de motoristas do dia, relativa à reserva confirmada do próprio aluno. A rota não recebe parâmetros: o aluno vem do token, a data vem do relógio do servidor (`America/Maceio`) e a faculdade vem do snapshot da reserva confirmada de hoje. Parâmetros como `alunoId`, `faculdadeId` ou `data` são ignorados. Não cria viagem, lotação ou rastreamento e não altera dados.
+
+| Campo | Conteúdo |
+| --- | --- |
+| `dataUtilizacao` | Data consultada (hoje). |
+| `estadoOperacional` | `SEM_PUBLICACAO`, `ATUALIZADA` ou `DESATUALIZADA`. |
+| `atualizacaoPendente` | `true` quando a publicação deixou de refletir a operação (equivale a `DESATUALIZADA`). |
+| `numeroVersao` | Número da última publicação. Nulo sem publicação. |
+| `atribuicaoAtual` | `faculdadeNome` e `motoristaNome`. Só vem preenchida com `atualizacaoPendente: false`. |
+| `ultimaAtribuicaoPublicada` | Mesmo formato, somente com `atualizacaoPendente: true` e se a faculdade constava da última publicação. É informação histórica e não confirma o motorista responsável hoje. |
+| `mensagem` | Texto de apoio para a tela. |
+
+Comportamento:
+
+- Antes da primeira publicação: `SEM_PUBLICACAO`, sem atribuição. Um rascunho nunca é exibido nem sinalizado.
+- Durante a reabertura para correção: a última publicação continua visível. Só passa a `DESATUALIZADA` se houver mudança operacional.
+- Mudança operacional depois da publicação (nova reserva, cancelamento, alteração de ponto, mudança de faculdade ou motorista desativado) marca `atualizacaoPendente: true` para a data. Um motorista que deixou de estar elegível (inativo, bloqueado, desabilitado ou com ativação pendente) também nunca aparece em `atribuicaoAtual`.
+- Faculdade da reserva ausente da publicação, ou reserva legada sem faculdade: `atualizacaoPendente: true` e sem motorista.
+- Troca de motorista publicada: a nova versão substitui a anterior na consulta. As publicações antigas permanecem imutáveis no banco.
+- Minimização: a resposta traz apenas nomes. Não inclui identificadores de motorista, autor ou horário da publicação, horário da última atualização, rascunho nem atribuições de outras faculdades. A indicação do motorista é informativa e não garante o transporte.
+
+| HTTP | Situação |
+| --- | --- |
+| `200` | Consulta válida, inclusive sem publicação ou com atualização pendente. |
+| `401` | Bearer ausente, inválido, expirado ou revogado. |
+| `403` | Perfil diferente de ALUNO. |
+| `404` | O aluno não tem reserva confirmada para hoje (inclui reserva cancelada). |
+| `409` | Conta de aluno inativa. |
+
 ## Respostas de erro
 
 | HTTP | Exemplo |
@@ -160,6 +191,7 @@ A consulta do ALUNO (última publicação e pendência) tem card próprio e não
 | Módulo | Rotas implementadas |
 | --- | --- |
 | Calendário | ADMIN usa `POST` e `GET /api/datas-sem-funcionamento`, `GET /api/datas-sem-funcionamento/{id}` e `PUT /api/datas-sem-funcionamento/{id}/reativacao`. |
+| Distribuição | MOTORISTA usa `GET /api/motorista/distribuicoes/{data}`, `PUT /api/motorista/distribuicoes/rascunho` e `POST /api/motorista/distribuicoes/publicacao`. ALUNO usa `GET /api/alunos/distribuicao`, descrito em [Distribuição publicada para o aluno](#distribuição-publicada-para-o-aluno). |
 | Distribuição | MOTORISTA usa `GET /api/motorista/distribuicoes/{data}`, `GET /api/motorista/distribuicoes/{data}/historico`, `PUT /api/motorista/distribuicoes/rascunho`, `POST /api/motorista/distribuicoes/publicacao` e `POST /api/motorista/distribuicoes/reabertura`. ADMIN consulta, somente leitura, em `GET /api/admin/distribuicoes/{data}` e `GET /api/admin/distribuicoes/{data}/historico`. Detalhes em [Distribuição de transporte](#distribuição-de-transporte). |
 | Advertências | MOTORISTA usa `POST /api/solicitacoes-advertencia`. ADMIN usa `GET /api/solicitacoes-advertencia/pendentes` e `POST /api/solicitacoes-advertencia/{id}/aprovar` ou `/{id}/recusar`. |
 | Suspensões | ADMIN usa `GET /api/suspensoes`, `GET /api/suspensoes/alunos/{alunoId}` e `POST /api/suspensoes/{id}/duracao`. |

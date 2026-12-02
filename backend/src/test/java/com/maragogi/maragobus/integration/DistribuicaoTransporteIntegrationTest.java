@@ -6,6 +6,7 @@ import com.maragogi.maragobus.dto.distribuicao.PublicarDistribuicaoRequest;
 import com.maragogi.maragobus.dto.distribuicao.SalvarDistribuicaoRequest;
 import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.*;
+import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
 import com.maragogi.maragobus.service.DistribuicaoTransporteService;
@@ -96,6 +97,8 @@ class DistribuicaoTransporteIntegrationTest {
     private TransactionTemplate transacao;
     private UUID motorista1Id;
     private UUID motorista2Id;
+    private UUID alunoAId;
+    private UUID alunoBId;
     private UUID faculdadeAId;
     private UUID faculdadeBId;
 
@@ -151,6 +154,8 @@ class DistribuicaoTransporteIntegrationTest {
 
             motorista1Id = m1.getId();
             motorista2Id = m2.getId();
+            alunoAId = alunoA.getId();
+            alunoBId = alunoB.getId();
             faculdadeAId = facA.getId();
             faculdadeBId = facB.getId();
         });
@@ -330,11 +335,11 @@ class DistribuicaoTransporteIntegrationTest {
     void devePreservarSnapshotERegistrarTransferenciaComAutorReal() {
         var data = LocalDate.of(2026, 10, 14);
         assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO,
-                distribuicaoService.consultarParaAluno(data, faculdadeAId).estadoOperacional());
+                distribuicaoService.consultarParaAluno(alunoAId).estadoOperacional());
         var primeira = publicarCompleta(data);
         assertEquals(1, primeira.ultimaPublicacao().numeroVersao());
-        assertEquals(motorista1Id, distribuicaoService.consultarParaAluno(data, faculdadeAId)
-                .atribuicaoAtual().motoristaId());
+        assertEquals("Motorista Um", distribuicaoService.consultarParaAluno(alunoAId)
+                .atribuicaoAtual().motoristaNome());
         var reaberta = distribuicaoService.reabrir(motorista2Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
         assertEquals(primeira.ultimaPublicacao(), reaberta.ultimaPublicacao());
         var editada = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(data,
@@ -398,7 +403,7 @@ class DistribuicaoTransporteIntegrationTest {
             tx.setRollbackOnly();
         });
         assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO,
-                distribuicaoService.consultarParaAluno(data, faculdadeAId).estadoOperacional());
+                distribuicaoService.consultarParaAluno(alunoAId).estadoOperacional());
         assertEquals(rascunho, distribuicaoService.consultarPorData(motorista1Id, data));
         assertEquals(1, distribuicaoService.consultarHistorico(motorista1Id, data, 0, 10).getTotalElements());
     }
@@ -552,10 +557,161 @@ class DistribuicaoTransporteIntegrationTest {
     }
 
     private void assertPendente(LocalDate data, int versao) {
-        var aluno = distribuicaoService.consultarParaAluno(data, faculdadeAId);
+        var aluno = distribuicaoService.consultarParaAluno(alunoAId);
         assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, aluno.estadoOperacional());
         assertEquals(versao, aluno.numeroVersao());
         assertNull(aluno.atribuicaoAtual());
+    }
+
+    // ---- Consulta do aluno: snapshot imutável e sinalização operacional no PostgreSQL ----
+
+    @Test
+    void alunoVeAusenciaAntesDaPrimeiraPublicacaoMesmoComRascunhoCompleto() {
+        criarRascunhoCompleto(LocalDate.of(2026, 10, 14));
+
+        var resposta = distribuicaoService.consultarParaAluno(alunoAId);
+
+        assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO, resposta.estadoOperacional());
+        assertFalse(resposta.atualizacaoPendente());
+        assertNull(resposta.numeroVersao());
+        assertNull(resposta.atribuicaoAtual());
+        assertNull(resposta.ultimaAtribuicaoPublicada());
+    }
+
+    @Test
+    void alunoMantemUltimaPublicacaoDuranteReaberturaEVeNovoMotoristaSoAposPublicarSemAlterarSnapshotAnterior() {
+        var data = LocalDate.of(2026, 10, 14);
+        var primeira = publicarCompleta(data);
+        var reaberta = distribuicaoService.reabrir(motorista2Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
+        var editada = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(data,
+                reaberta.versao(), List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista2Id),
+                new ItemDistribuicaoRequest(faculdadeBId, motorista2Id))));
+
+        assertEquals(StatusDistribuicaoTransporte.RASCUNHO, distribuicaoService.consultarPorData(motorista1Id, data).status());
+        var durante = distribuicaoService.consultarParaAluno(alunoAId);
+        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, durante.estadoOperacional());
+        assertFalse(durante.atualizacaoPendente());
+        assertEquals(1, durante.numeroVersao());
+        assertEquals("Motorista Um", durante.atribuicaoAtual().motoristaNome());
+
+        distribuicaoService.publicar(motorista2Id, new PublicarDistribuicaoRequest(data, editada.versao()));
+        var depois = distribuicaoService.consultarParaAluno(alunoAId);
+        assertEquals(2, depois.numeroVersao());
+        assertFalse(depois.atualizacaoPendente());
+        assertEquals("Motorista Dois", depois.atribuicaoAtual().motoristaNome());
+        assertEquals(motorista1Id.toString(), jdbc.queryForObject("""
+                select atribuicoes -> 0 ->> 'motorista_id'
+                from publicacoes_distribuicao_transporte where numero_versao = 1
+                """, String.class));
+    }
+
+    @Test
+    void alunoNaoVePublicacaoNaoCommitadaEContinuaNaAnteriorAteOCommit() throws Exception {
+        var data = LocalDate.of(2026, 10, 14);
+        var primeira = publicarCompleta(data);
+        var reaberta = distribuicaoService.reabrir(motorista2Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
+        var publicada = new CountDownLatch(1);
+        var liberarCommit = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(1)) {
+            var publicacao = executor.submit(() -> transacao.execute(tx -> {
+                var resposta = distribuicaoService.publicar(motorista2Id,
+                        new PublicarDistribuicaoRequest(data, reaberta.versao()));
+                publicada.countDown();
+                try {
+                    assertTrue(liberarCommit.await(15, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return resposta;
+            }));
+            try {
+                assertTrue(publicada.await(15, TimeUnit.SECONDS));
+                var durante = distribuicaoService.consultarParaAluno(alunoAId);
+                assertEquals(1, durante.numeroVersao());
+                assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, durante.estadoOperacional());
+            } finally {
+                liberarCommit.countDown();
+            }
+            publicacao.get(15, TimeUnit.SECONDS);
+        }
+        assertEquals(2, distribuicaoService.consultarParaAluno(alunoAId).numeroVersao());
+    }
+
+    @Test
+    void alteracaoDeReservaSinalizaPendenciaSemTratarMotoristaAnteriorComoConfirmacao() {
+        var data = LocalDate.of(2026, 10, 14);
+        publicarCompleta(data);
+        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA,
+                distribuicaoService.consultarParaAluno(alunoAId).estadoOperacional());
+
+        jdbc.update("update reservas set ponto_embarque_nome_snapshot = 'Outro ponto' where aluno_id = ?", alunoBId);
+
+        var pendente = distribuicaoService.consultarParaAluno(alunoAId);
+        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, pendente.estadoOperacional());
+        assertTrue(pendente.atualizacaoPendente());
+        assertEquals(1, pendente.numeroVersao());
+        assertNull(pendente.atribuicaoAtual());
+        assertEquals("Motorista Um", pendente.ultimaAtribuicaoPublicada().motoristaNome());
+    }
+
+    @Test
+    void cancelamentoDaReservaEncerraAConsultaDoTitularEMarcaPendenciaParaOsDemais() {
+        var data = LocalDate.of(2026, 10, 14);
+        publicarCompleta(data);
+
+        jdbc.update("update reservas set status_reserva = 'CANCELADA_PELO_ALUNO' where aluno_id = ?", alunoAId);
+
+        assertThrows(RecursoNaoEncontradoException.class, () -> distribuicaoService.consultarParaAluno(alunoAId));
+        var outro = distribuicaoService.consultarParaAluno(alunoBId);
+        assertTrue(outro.atualizacaoPendente());
+        assertNull(outro.atribuicaoAtual());
+        assertEquals("Motorista Dois", outro.ultimaAtribuicaoPublicada().motoristaNome());
+    }
+
+    @Test
+    void motoristaDesativadoOuBloqueadoNaoApareceComoResponsavelAtualDoAluno() {
+        var data = LocalDate.of(2026, 10, 14);
+        publicarCompleta(data);
+
+        // Bloqueio não passa pelo gatilho de revisão: a consulta reavalia a elegibilidade do motorista.
+        jdbc.update("update usuarios set bloqueado = true where id = ?", motorista1Id);
+        var bloqueado = distribuicaoService.consultarParaAluno(alunoAId);
+        assertTrue(bloqueado.atualizacaoPendente());
+        assertNull(bloqueado.atribuicaoAtual());
+        assertEquals("Motorista Um", bloqueado.ultimaAtribuicaoPublicada().motoristaNome());
+        var semAlteracao = distribuicaoService.consultarParaAluno(alunoBId);
+        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, semAlteracao.estadoOperacional());
+        assertEquals("Motorista Dois", semAlteracao.atribuicaoAtual().motoristaNome());
+
+        // Desativação aciona o gatilho e invalida a publicação do dia para todos.
+        jdbc.update("update usuarios set ativo = false where id = ?", motorista2Id);
+        var desativado = distribuicaoService.consultarParaAluno(alunoBId);
+        assertTrue(desativado.atualizacaoPendente());
+        assertNull(desativado.atribuicaoAtual());
+        assertEquals("Motorista Dois", desativado.ultimaAtribuicaoPublicada().motoristaNome());
+    }
+
+    @Test
+    void faculdadeSemAtribuicaoNaPublicacaoFicaPendenteSemMotoristaEExigeNovaCobertura() {
+        var data = LocalDate.of(2026, 10, 14);
+        publicarCompleta(data);
+        var faculdadeCId = transacao.execute(status ->
+                faculdades.save(Faculdade.builder().nome("Faculdade C").build()).getId());
+
+        jdbc.update("""
+                update reservas set faculdade_id_snapshot = ?, faculdade_nome_snapshot = 'Faculdade C'
+                where aluno_id = ?
+                """, faculdadeCId, alunoAId);
+
+        var semAtribuicao = distribuicaoService.consultarParaAluno(alunoAId);
+        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, semAtribuicao.estadoOperacional());
+        assertTrue(semAtribuicao.atualizacaoPendente());
+        assertNull(semAtribuicao.atribuicaoAtual());
+        assertNull(semAtribuicao.ultimaAtribuicaoPublicada());
+        var versaoAtual = distribuicaoService.consultarPorData(motorista1Id, data).versao();
+        assertThrows(RegraNegocioException.class, () -> distribuicaoService.publicar(motorista1Id,
+                new PublicarDistribuicaoRequest(data, versaoAtual)));
     }
 
     @Test
