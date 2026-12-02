@@ -12,6 +12,9 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.authorization.AuthorizationManagers;
+import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -62,6 +65,10 @@ public class CorsConfig {
                                 "/api/auth/recuperacao-senha", "/api/auth/recuperacao-senha/confirmacao",
                                 "/api/auth/verificacao-email/confirmacao", "/api/auth/alteracao-email/confirmacao",
                                 "/api/auth/ativacao/confirmacao").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/catalogo/cursos-ofertados")
+                        .access(AuthorizationManagers.anyOf(AuthenticatedAuthorizationManager.anonymous(),
+                                AuthorityAuthorizationManager.hasRole("ALUNO")))
+                        .requestMatchers(HttpMethod.GET, "/api/catalogo/pontos-embarque").hasRole("ALUNO")
                         .requestMatchers(HttpMethod.POST, "/api/auth/verificacao-email", "/api/auth/alteracao-email")
                         .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
                         .requestMatchers(HttpMethod.POST, "/api/auth/alterar-senha")

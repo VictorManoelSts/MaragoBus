@@ -51,6 +51,17 @@ Listagens aceitam `page` a partir de 0, `size` de 1 a 100 (padrão 20) e `soment
 {"content":[],"page":{"size":10,"number":0,"totalElements":0,"totalPages":0}}
 ```
 
+## Catálogo para cadastro e alunos
+
+| Rota | Acesso | Filtro opcional | Campos de cada item |
+| --- | --- | --- | --- |
+| `GET /api/catalogo/cursos-ofertados` | Sem autenticação ou com JWT de ALUNO | `faculdadeId` (UUID) | `id` da oferta, `cursoNome`, `faculdadeId`, `faculdadeNome`, `modalidadeEnsino` |
+| `GET /api/catalogo/pontos-embarque` | JWT de ALUNO | `nome` (trecho, sem distinção entre maiúsculas e minúsculas) | `id`, `nome`, `descricao` |
+
+As duas consultas retornam `content` e `page`. Use `page` a partir de 0 e `size` de 1 a 100, com padrão 20. A ordem das ofertas é por nome do curso, nome da faculdade, modalidade e ID. A ordem dos pontos é por nome e ID.
+
+Ofertas, cursos, faculdades e pontos inativos ficam fora do catálogo. Os IDs selecionados correspondem a `cursoOfertadoId` e, conforme o formulário, `pontoEmbarquePadraoId` ou `pontoEmbarqueId`. A seção 19 da v1.2 exige autorização para consultar pontos. O cadastro público já exige o ID do ponto padrão, portanto a seleção de pontos por visitantes depende de uma definição complementar de acesso.
+
 ## Usuários e perfil acadêmico
 
 | Rota | Papel | Entrada e sucesso |
