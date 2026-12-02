@@ -6,6 +6,7 @@ import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.AcaoAuditoriaDistribuicao;
 import com.maragogi.maragobus.enums.EstadoOperacionalDistribuicao;
 import com.maragogi.maragobus.enums.StatusDistribuicaoTransporte;
+import com.maragogi.maragobus.enums.StatusReserva;
 import com.maragogi.maragobus.enums.TipoUsuario;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
@@ -34,6 +35,12 @@ public class DistribuicaoTransporteService {
     private static final LocalTime INICIO_JANELA_OPERACIONAL = LocalTime.of(11, 0);
     private static final int TAMANHO_PADRAO = 10;
     private static final int TAMANHO_MAXIMO = 50;
+    static final String MENSAGEM_SEM_PUBLICACAO = "Ainda não há distribuição divulgada para hoje.";
+    static final String MENSAGEM_ATUALIZADA =
+            "Motorista indicado para a sua faculdade. A indicação é informativa e não garante o transporte.";
+    static final String MENSAGEM_ATUALIZACAO_PENDENTE =
+            "A distribuição está com atualização pendente. A última indicação publicada não confirma o motorista "
+                    + "responsável hoje; consulte novamente mais tarde.";
 
     private final DistribuicaoTransporteRepository distribuicoes;
     private final ItemDistribuicaoTransporteRepository itensRepository;
@@ -42,6 +49,7 @@ public class DistribuicaoTransporteService {
     private final UsuarioRepository usuarios;
     private final FaculdadeRepository faculdades;
     private final DataSemFuncionamentoRepository datasSemFuncionamento;
+    private final ReservaRepository reservas;
     private final RegrasTemporaisReserva regrasTemporaisReserva;
     private final Clock clock;
 
@@ -53,6 +61,7 @@ public class DistribuicaoTransporteService {
             UsuarioRepository usuarios,
             FaculdadeRepository faculdades,
             DataSemFuncionamentoRepository datasSemFuncionamento,
+            ReservaRepository reservas,
             RegrasTemporaisReserva regrasTemporaisReserva,
             Clock clock) {
         this.distribuicoes = distribuicoes;
@@ -62,6 +71,7 @@ public class DistribuicaoTransporteService {
         this.usuarios = usuarios;
         this.faculdades = faculdades;
         this.datasSemFuncionamento = datasSemFuncionamento;
+        this.reservas = reservas;
         this.regrasTemporaisReserva = regrasTemporaisReserva;
         this.clock = clock.withZone(FUSO);
     }
@@ -239,19 +249,26 @@ public class DistribuicaoTransporteService {
         return mapearDistribuicao(distribuicao, itens);
     }
 
-    /** Consulta para uso do fluxo do aluno, com a faculdade registrada na reserva confirmada. */
-    @Transactional(readOnly = true)
-    public DistribuicaoAlunoResponse consultarParaAluno(@NotNull LocalDate data, UUID faculdadeId) {
-        var ultima = publicacoes.buscarUltima(data);
-        if (ultima.isEmpty()) {
-            return new DistribuicaoAlunoResponse(EstadoOperacionalDistribuicao.SEM_PUBLICACAO, null, null);
+    /**
+     * Consulta do ALUNO titular à última publicação do dia. A data vem do relógio do servidor e a faculdade
+     * do snapshot da reserva confirmada de hoje; nada disso é aceito do chamador. Não cria nem altera dados.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public DistribuicaoAlunoResponse consultarParaAluno(
+            @NotNull(message = "O aluno é obrigatório.") UUID alunoId) {
+        Usuario aluno = usuarios.findById(alunoId)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
+        if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
+            throw new RegraNegocioException("Somente alunos podem consultar a distribuição publicada.");
         }
-        var publicacao = ultima.get();
-        var atribuicao = publicacao.estadoOperacional() == EstadoOperacionalDistribuicao.ATUALIZADA
-                ? publicacao.atribuicoes().stream().filter(i -> i.faculdadeId().equals(faculdadeId))
-                        .findFirst().orElse(null)
-                : null;
-        return new DistribuicaoAlunoResponse(publicacao.estadoOperacional(), publicacao.numeroVersao(), atribuicao);
+        if (!aluno.podeAutenticar()) {
+            throw new RegraNegocioException("O aluno está inativo.");
+        }
+        LocalDate hoje = LocalDate.now(clock);
+        Reserva reserva = reservas
+                .findByAlunoIdAndDataUtilizacaoAndStatusReserva(alunoId, hoje, StatusReserva.CONFIRMADA)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Não há reserva confirmada para hoje."));
+        return montarRespostaAluno(hoje, reserva.getFaculdadeIdSnapshot());
     }
 
     @Transactional(readOnly = true)
@@ -278,6 +295,36 @@ public class DistribuicaoTransporteService {
                         h.getDataHora(),
                         h.getResumoAlteracao()
                 ));
+    }
+
+    private DistribuicaoAlunoResponse montarRespostaAluno(LocalDate data, UUID faculdadeId) {
+        var ultima = publicacoes.buscarUltima(data);
+        if (ultima.isEmpty()) {
+            return new DistribuicaoAlunoResponse(data, EstadoOperacionalDistribuicao.SEM_PUBLICACAO, false,
+                    null, null, null, MENSAGEM_SEM_PUBLICACAO);
+        }
+        var publicacao = ultima.get();
+        Optional<ItemDistribuicaoResponse> item = faculdadeId == null ? Optional.empty()
+                : publicacao.atribuicoes().stream().filter(i -> faculdadeId.equals(i.faculdadeId())).findFirst();
+        var atribuicao = item.map(i -> new AtribuicaoAlunoResponse(i.faculdadeNome(), i.motoristaNome()));
+
+        // A publicação só vale como indicação atual se a revisão operacional não mudou, a faculdade
+        // da reserva consta do snapshot e o motorista segue elegível agora (cobre perdas de elegibilidade
+        // que o gatilho de revisão não observa, como bloqueio ou habilitação).
+        boolean atual = publicacao.estadoOperacional() == EstadoOperacionalDistribuicao.ATUALIZADA
+                && item.isPresent() && motoristaElegivel(item.get().motoristaId());
+        if (atual) {
+            return new DistribuicaoAlunoResponse(data, EstadoOperacionalDistribuicao.ATUALIZADA, false,
+                    publicacao.numeroVersao(), atribuicao.orElseThrow(), null, MENSAGEM_ATUALIZADA);
+        }
+        return new DistribuicaoAlunoResponse(data, EstadoOperacionalDistribuicao.DESATUALIZADA, true,
+                publicacao.numeroVersao(), null, atribuicao.orElse(null), MENSAGEM_ATUALIZACAO_PENDENTE);
+    }
+
+    private boolean motoristaElegivel(UUID motoristaId) {
+        return motoristaId != null && usuarios.findById(motoristaId)
+                .filter(m -> m.getTipoUsuario() == TipoUsuario.MOTORISTA && m.podeAutenticar())
+                .isPresent();
     }
 
     private void auditar(DistribuicaoTransporte distribuicao, AcaoAuditoriaDistribuicao acao,

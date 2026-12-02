@@ -1,0 +1,1182 @@
+From c9a32a7b5e109c2d8063788303bff77510ecbcf0 Mon Sep 17 00:00:00 2001
+From: "Claude (rascunho)" <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 00:20:20 +0000
+Subject: [PATCH] =?UTF-8?q?feat(distribuicao):=20exp=C3=B5e=20distribui?=
+ =?UTF-8?q?=C3=A7=C3=A3o=20publicada=20e=20pend=C3=AAncia=20operacional=20?=
+ =?UTF-8?q?ao=20aluno?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Adiciona GET /api/alunos/distribuicao (ALUNO). Aluno, data e faculdade são
+derivados da sessão, do relógio do servidor e da reserva confirmada de hoje.
+
+- Antes da primeira publicação informa ausência, sem revelar rascunho.
+- Durante a reabertura mantém a última publicação visível.
+- Com publicação DESATUALIZADA, faculdade sem atribuição ou motorista
+  inelegível, retorna atualizacaoPendente=true sem tratar o motorista antigo
+  como confirmação operacional (ultimaAtribuicaoPublicada é só informativa).
+- Minimização: apenas nomes; sem ids de motorista, autor, horário ou outras
+  faculdades. Não cria Viagem, lotação ou rastreamento.
+
+Reaproveita DistribuicaoTransporteService.consultarParaAluno (assinatura agora
+por alunoId) e PublicacaoDistribuicaoRepository.buscarUltima. Libera a rota no
+CorsConfig para ROLE_ALUNO. Atualiza API_BACKEND.md e a linha DEC-004.
+
+Testes: MockMvc (cadeia real 401/403, titularidade, cenários de contrato),
+unitários do service e PostgreSQL/Testcontainers (snapshot imutável,
+reabertura, commit pendente, alteração/cancelamento, desativação/bloqueio,
+faculdade sem atribuição).
+---
+ backend/docs/API_BACKEND.md                   |  33 ++-
+ ...ificacao_Tecnica_Funcional_Backend_v1_2.md |   4 +-
+ .../maragogi/maragobus/config/CorsConfig.java |   2 +-
+ .../DistribuicaoAlunoController.java          |  36 +++
+ .../distribuicao/AtribuicaoAlunoResponse.java |  10 +
+ .../DistribuicaoAlunoResponse.java            |  19 +-
+ .../DistribuicaoTransporteService.java        |  71 ++++-
+ .../config/DistribuicaoAlunoSecurityTest.java | 113 +++++++
+ .../DistribuicaoAlunoControllerTest.java      | 279 ++++++++++++++++++
+ ...DistribuicaoTransporteIntegrationTest.java | 166 ++++++++++-
+ .../DistribuicaoTransporteServiceTest.java    | 172 ++++++++++-
+ 11 files changed, 882 insertions(+), 23 deletions(-)
+ create mode 100644 backend/src/main/java/com/maragogi/maragobus/controller/DistribuicaoAlunoController.java
+ create mode 100644 backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/AtribuicaoAlunoResponse.java
+ create mode 100644 backend/src/test/java/com/maragogi/maragobus/config/DistribuicaoAlunoSecurityTest.java
+ create mode 100644 backend/src/test/java/com/maragogi/maragobus/controller/DistribuicaoAlunoControllerTest.java
+
+diff --git a/backend/docs/API_BACKEND.md b/backend/docs/API_BACKEND.md
+index 48beecd..453fd4b 100644
+--- a/backend/docs/API_BACKEND.md
++++ b/backend/docs/API_BACKEND.md
+@@ -88,6 +88,37 @@ O comprovante de criação contém `id`, `alunoId`, `dataUtilizacao`, `dataHoraR
+ - Repetir a criação na mesma janela para o mesmo aluno com reserva confirmada retorna a reserva existente. Para mudar de ponto, use o PATCH. Repetir o cancelamento pelo titular de uma reserva já cancelada pelo aluno retorna o estado existente.
+ - Para criar, o aluno precisa de perfil e vínculo acadêmico ativo e estar sem suspensão vigente para a data. O ponto informado deve estar ativo.
+ 
++## Distribuição publicada para o aluno
++
++`GET /api/alunos/distribuicao` (ALUNO) consulta a última publicação da distribuição de motoristas do dia, relativa à reserva confirmada do próprio aluno. A rota não recebe parâmetros: o aluno vem do token, a data vem do relógio do servidor (`America/Maceio`) e a faculdade vem do snapshot da reserva confirmada de hoje. Parâmetros como `alunoId`, `faculdadeId` ou `data` são ignorados. Não cria viagem, lotação ou rastreamento e não altera dados.
++
++| Campo | Conteúdo |
++| --- | --- |
++| `dataUtilizacao` | Data consultada (hoje). |
++| `estadoOperacional` | `SEM_PUBLICACAO`, `ATUALIZADA` ou `DESATUALIZADA`. |
++| `atualizacaoPendente` | `true` quando a publicação deixou de refletir a operação (equivale a `DESATUALIZADA`). |
++| `numeroVersao` | Número da última publicação. Nulo sem publicação. |
++| `atribuicaoAtual` | `faculdadeNome` e `motoristaNome`. Só vem preenchida com `atualizacaoPendente: false`. |
++| `ultimaAtribuicaoPublicada` | Mesmo formato, somente com `atualizacaoPendente: true` e se a faculdade constava da última publicação. É informação histórica e não confirma o motorista responsável hoje. |
++| `mensagem` | Texto de apoio para a tela. |
++
++Comportamento:
++
++- Antes da primeira publicação: `SEM_PUBLICACAO`, sem atribuição. Um rascunho nunca é exibido nem sinalizado.
++- Durante a reabertura para correção: a última publicação continua visível. Só passa a `DESATUALIZADA` se houver mudança operacional.
++- Mudança operacional depois da publicação (nova reserva, cancelamento, alteração de ponto, mudança de faculdade ou motorista desativado) marca `atualizacaoPendente: true` para a data. Um motorista que deixou de estar elegível (inativo, bloqueado, desabilitado ou com ativação pendente) também nunca aparece em `atribuicaoAtual`.
++- Faculdade da reserva ausente da publicação, ou reserva legada sem faculdade: `atualizacaoPendente: true` e sem motorista.
++- Troca de motorista publicada: a nova versão substitui a anterior na consulta. As publicações antigas permanecem imutáveis no banco.
++- Minimização: a resposta traz apenas nomes. Não inclui identificadores de motorista, autor ou horário da publicação, horário da última atualização, rascunho nem atribuições de outras faculdades. A indicação do motorista é informativa e não garante o transporte.
++
++| HTTP | Situação |
++| --- | --- |
++| `200` | Consulta válida, inclusive sem publicação ou com atualização pendente. |
++| `401` | Bearer ausente, inválido, expirado ou revogado. |
++| `403` | Perfil diferente de ALUNO. |
++| `404` | O aluno não tem reserva confirmada para hoje (inclui reserva cancelada). |
++| `409` | Conta de aluno inativa. |
++
+ ## Respostas de erro
+ 
+ | HTTP | Exemplo |
+@@ -110,7 +141,7 @@ O tratamento global usa `ErroApiResponse` com `codigo`, `mensagem`, `instante`,
+ | Módulo | Rotas implementadas |
+ | --- | --- |
+ | Calendário | ADMIN usa `POST` e `GET /api/datas-sem-funcionamento`, `GET /api/datas-sem-funcionamento/{id}` e `PUT /api/datas-sem-funcionamento/{id}/reativacao`. |
+-| Distribuição | MOTORISTA usa `GET /api/motorista/distribuicoes/{data}`, `PUT /api/motorista/distribuicoes/rascunho` e `POST /api/motorista/distribuicoes/publicacao`. |
++| Distribuição | MOTORISTA usa `GET /api/motorista/distribuicoes/{data}`, `PUT /api/motorista/distribuicoes/rascunho` e `POST /api/motorista/distribuicoes/publicacao`. ALUNO usa `GET /api/alunos/distribuicao`, descrito em [Distribuição publicada para o aluno](#distribuição-publicada-para-o-aluno). |
+ | Advertências | MOTORISTA usa `POST /api/solicitacoes-advertencia`. ADMIN usa `GET /api/solicitacoes-advertencia/pendentes` e `POST /api/solicitacoes-advertencia/{id}/aprovar` ou `/{id}/recusar`. |
+ | Suspensões | ADMIN usa `GET /api/suspensoes`, `GET /api/suspensoes/alunos/{alunoId}` e `POST /api/suspensoes/{id}/duracao`. |
+ | Avisos | ADMIN usa `POST` e `GET /api/avisos`, `PUT /api/avisos/{id}`, `GET /api/avisos/{id}/historico` e `POST /api/avisos/{id}/arquivar`. ALUNO usa `GET /api/avisos/aluno` e `POST /api/avisos/{id}/leitura`. |
+diff --git a/backend/docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md b/backend/docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md
+index 8c0d6de..e602874 100644
+--- a/backend/docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md
++++ b/backend/docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md
+@@ -419,7 +419,7 @@ Preferir transação única quando volume viável. Se exceder limites, estabelec
+ |---|---|
+ | Cadastro público | `POST /api/solicitacoes-cadastro`, `POST /api/solicitacoes-cadastro/verificar-email` com parâmetro de consulta e `POST /api/solicitacoes-cadastro/reemitir-verificacao` com JSON. ADMIN usa `GET /api/solicitacoes-cadastro` e `POST /api/solicitacoes-cadastro/{id}/aprovar` ou `/rejeitar`. |
+ | Conta | `POST /api/usuarios/com-ativacao` sem senha, `POST /api/usuarios/{id}/ativacao` e `POST /api/auth/ativacao/confirmacao` com `token` e `novaSenha`. Recuperação e alteração de e-mail estão em `/api/auth/recuperacao-senha` e `/api/auth/alteracao-email`, com confirmação em `/confirmacao`. Perfil próprio em `GET/PUT /api/alunos/me/perfil`. O cadastro direto em `POST /api/usuarios` está em divergência com DEC-001. |
+-| Reserva e motorista | `/api/reservas` expõe criação, `GET /atual`, `GET /historico`, `PATCH /{id}/ponto` e `POST /{id}/cancelamento`. Listas em `GET /api/motorista/reservas/resumo` e `/passageiros`. Distribuição em `GET /api/motorista/distribuicoes/{data}`, `PUT /api/motorista/distribuicoes/rascunho` e `POST /api/motorista/distribuicoes/publicacao`. |
++| Reserva e motorista | `/api/reservas` expõe criação, `GET /atual`, `GET /historico`, `PATCH /{id}/ponto` e `POST /{id}/cancelamento`. Listas em `GET /api/motorista/reservas/resumo` e `/passageiros`. Distribuição em `GET /api/motorista/distribuicoes/{data}`, `PUT /api/motorista/distribuicoes/rascunho` e `POST /api/motorista/distribuicoes/publicacao`. O aluno consulta a última publicação em `GET /api/alunos/distribuicao`. |
+ | Disciplina e calendário | `/api/solicitacoes-advertencia` expõe criação, fila `GET /pendentes` e decisões `POST /{id}/aprovar` e `/recusar`. `/api/suspensoes` expõe consulta ADMIN e `POST /{id}/duracao`. Calendário em `/api/datas-sem-funcionamento`, com `PUT /{id}/reativacao`. |
+ | Avisos e catálogos | Avisos em `/api/avisos`, com consulta ALUNO em `GET /api/avisos/aluno` e leitura em `POST /api/avisos/{id}/leitura`. Catálogos administrativos em `/api/cursos`, `/api/cursos-ofertados`, `/api/faculdades` e `/api/pontos-embarque`. |
+ 
+@@ -586,7 +586,7 @@ A matriz usa a revisão indicada no cabeçalho. Os testes citados foram localiza
+ | DEC-001 | 5, 13–14, 19 | USR, SEC | Ativação para todas as contas administrativas | Divergente | AcaoContaService e AcaoContaController. V1_9 e V1_13. AcaoContaIntegrationTest e BootstrapAdminIntegrationTest. | O fluxo pelo titular existe. POST /api/usuarios ainda permite criação direta com senha. |
+ | DEC-002 | 5, 14, 20 | USR, SEC, NEW | Alteração de e-mail pelo titular, confirmação e auditoria | Parcial | AcaoContaService.solicitarAlteracaoEmail e confirmarEmail. V1_9. AcaoContaIntegrationTest.preservaEmailAteConfirmacaoERevogaPedidoSubstituido. | Mantém o endereço anterior e audita a confirmação. O serviço não registra um evento de auditoria para a solicitação. |
+ | DEC-003 | 4, 10, 17 | ROT, GAP-011, GAP-032 | Elegibilidade do motorista em todo o ciclo | Parcial | DistribuicaoTransporteService e V1_5. DistribuicaoTransporteIntegrationTest. | Há guardas e revalidação por desativação. Falta cobertura integral da perda de elegibilidade por ativação ou bloqueio. |
+-| DEC-004 | 10, 19 | ROT, GAP-026–028, GAP-032 | Consulta da última publicação desatualizada | Parcial | DistribuicaoTransporteService.consultarParaAluno. V1_5. DistribuicaoTransporteIntegrationTest. | Há consulta no serviço. Falta interface ALUNO e comprovação do aviso e da apresentação da responsabilidade operacional. |
++| DEC-004 | 10, 19 | ROT, GAP-026–028, GAP-032 | Consulta da última publicação desatualizada | Parcial | `GET /api/alunos/distribuicao` (DistribuicaoAlunoController), DistribuicaoTransporteService.consultarParaAluno. V1_5. DistribuicaoAlunoControllerTest, DistribuicaoAlunoSecurityTest, DistribuicaoTransporteServiceTest e DistribuicaoTransporteIntegrationTest. | O backend expõe a consulta ALUNO com indicador de atualização pendente, sem tratar o motorista anterior como confirmação operacional. Falta comprovar a apresentação do aviso nas telas. A revisão automática por bloqueio ou habilitação do motorista segue em DEC-003, e a consulta do aluno reavalia a elegibilidade no momento da leitura. |
+ | DEC-005 | 7, 18–19, 21 | RES, INV | Repetição da criação compara ponto | Divergente | ReservaService.reservarProximaDataDisponivel. V1_5. ReservaAdequacaoIntegrationTest. | O serviço devolve confirmada mesmo com outro ponto explícito. Falta 409. |
+ | DEC-006 | 14, 17 | NEW, EDGE-002 | Recuperação em 30 dias, três reemissões, identidade reservada | Divergente | SolicitacaoCadastroService e SolicitacaoCadastroRepository. V1_3 e V1_11. SolicitacaoCadastroExpiracaoReemissaoIntegrationTest. | Há limites e reemissão. O estado EXPIRADA pode liberar CPF/e-mail já no vencimento do código. |
+ | DEC-007 | 14, 17, 19 | NEW, EDGE-002 | Exclusão de expiradas da fila e histórico efetivo | Parcial | SolicitacaoCadastroService.consultarFila e aprovar. V1_3 e V1_11. SolicitacaoCadastroIntegrationTest e SolicitacaoCadastroExpiracaoReemissaoIntegrationTest. | Há transição persistida em operações específicas. A fila usa o estado persistido e não projeta o estado efetivo para histórico. |
+diff --git a/backend/src/main/java/com/maragogi/maragobus/config/CorsConfig.java b/backend/src/main/java/com/maragogi/maragobus/config/CorsConfig.java
+index b7c0069..3cae83b 100644
+--- a/backend/src/main/java/com/maragogi/maragobus/config/CorsConfig.java
++++ b/backend/src/main/java/com/maragogi/maragobus/config/CorsConfig.java
+@@ -72,7 +72,7 @@ public class CorsConfig {
+                         .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
+                         .requestMatchers(HttpMethod.POST, "/api/auth/logout-all")
+                         .hasAnyRole("ADMIN", "ALUNO", "MOTORISTA")
+-                        .requestMatchers("/api/alunos/me/perfil", "/api/reservas", "/api/reservas/**",
++                        .requestMatchers("/api/alunos/me/perfil", "/api/alunos/distribuicao", "/api/reservas", "/api/reservas/**",
+                                 "/api/avisos/aluno", "/api/avisos/*/leitura").hasRole("ALUNO")
+                         .requestMatchers("/api/motorista/**").hasRole("MOTORISTA")
+                         .requestMatchers(HttpMethod.POST, "/api/solicitacoes-advertencia").hasRole("MOTORISTA")
+diff --git a/backend/src/main/java/com/maragogi/maragobus/controller/DistribuicaoAlunoController.java b/backend/src/main/java/com/maragogi/maragobus/controller/DistribuicaoAlunoController.java
+new file mode 100644
+index 0000000..619889b
+--- /dev/null
++++ b/backend/src/main/java/com/maragogi/maragobus/controller/DistribuicaoAlunoController.java
+@@ -0,0 +1,36 @@
++package com.maragogi.maragobus.controller;
++
++import com.maragogi.maragobus.dto.distribuicao.DistribuicaoAlunoResponse;
++import com.maragogi.maragobus.security.AlunoAutenticado;
++import com.maragogi.maragobus.service.DistribuicaoTransporteService;
++import lombok.RequiredArgsConstructor;
++import org.springframework.http.HttpStatus;
++import org.springframework.security.core.Authentication;
++import org.springframework.web.bind.annotation.GetMapping;
++import org.springframework.web.bind.annotation.RequestMapping;
++import org.springframework.web.bind.annotation.RestController;
++import org.springframework.web.server.ResponseStatusException;
++
++import java.util.UUID;
++
++/** Consulta do ALUNO à última distribuição publicada. Aluno e data são derivados da sessão e do servidor. */
++@RestController
++@RequestMapping("/api/alunos/distribuicao")
++@RequiredArgsConstructor
++public class DistribuicaoAlunoController {
++    private final DistribuicaoTransporteService distribuicoes;
++
++    @GetMapping
++    public DistribuicaoAlunoResponse consultar(Authentication autenticacao) {
++        return distribuicoes.consultarParaAluno(alunoId(autenticacao));
++    }
++
++    private UUID alunoId(Authentication autenticacao) {
++        if (autenticacao != null && autenticacao.isAuthenticated()
++                && autenticacao.getPrincipal() instanceof AlunoAutenticado aluno
++                && autenticacao.getAuthorities().stream().anyMatch(a -> "ROLE_ALUNO".equals(a.getAuthority()))) {
++            return aluno.id();
++        }
++        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identidade de aluno exigida.");
++    }
++}
+diff --git a/backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/AtribuicaoAlunoResponse.java b/backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/AtribuicaoAlunoResponse.java
+new file mode 100644
+index 0000000..a40b024
+--- /dev/null
++++ b/backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/AtribuicaoAlunoResponse.java
+@@ -0,0 +1,10 @@
++package com.maragogi.maragobus.dto.distribuicao;
++
++/**
++ * Atribuição visível ao aluno titular. Contém somente nomes: sem identificadores de motorista,
++ * autor da publicação, horário de publicação ou atribuições de outras faculdades.
++ */
++public record AtribuicaoAlunoResponse(
++        String faculdadeNome,
++        String motoristaNome
++) {}
+diff --git a/backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/DistribuicaoAlunoResponse.java b/backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/DistribuicaoAlunoResponse.java
+index ebc8578..2bb3357 100644
+--- a/backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/DistribuicaoAlunoResponse.java
++++ b/backend/src/main/java/com/maragogi/maragobus/dto/distribuicao/DistribuicaoAlunoResponse.java
+@@ -2,8 +2,25 @@ package com.maragogi.maragobus.dto.distribuicao;
+ 
+ import com.maragogi.maragobus.enums.EstadoOperacionalDistribuicao;
+ 
++import java.time.LocalDate;
++
++/**
++ * Consulta do aluno à última publicação da distribuição do dia, relativa à sua reserva confirmada.
++ *
++ * <ul>
++ *   <li>{@code atribuicaoAtual}: indicação válida hoje; só existe quando não há atualização pendente.</li>
++ *   <li>{@code ultimaAtribuicaoPublicada}: dado histórico da última publicação, apresentado somente com
++ *       atualização pendente. Nunca deve ser tratado como confirmação operacional.</li>
++ * </ul>
++ * A indicação do motorista é informativa e não garante o transporte. Rascunhos, autor e horário
++ * da publicação não fazem parte do contrato.
++ */
+ public record DistribuicaoAlunoResponse(
++        LocalDate dataUtilizacao,
+         EstadoOperacionalDistribuicao estadoOperacional,
++        boolean atualizacaoPendente,
+         Integer numeroVersao,
+-        ItemDistribuicaoResponse atribuicaoAtual
++        AtribuicaoAlunoResponse atribuicaoAtual,
++        AtribuicaoAlunoResponse ultimaAtribuicaoPublicada,
++        String mensagem
+ ) {}
+diff --git a/backend/src/main/java/com/maragogi/maragobus/service/DistribuicaoTransporteService.java b/backend/src/main/java/com/maragogi/maragobus/service/DistribuicaoTransporteService.java
+index 8cfbd04..b3af13e 100644
+--- a/backend/src/main/java/com/maragogi/maragobus/service/DistribuicaoTransporteService.java
++++ b/backend/src/main/java/com/maragogi/maragobus/service/DistribuicaoTransporteService.java
+@@ -6,6 +6,7 @@ import com.maragogi.maragobus.entity.*;
+ import com.maragogi.maragobus.enums.AcaoAuditoriaDistribuicao;
+ import com.maragogi.maragobus.enums.EstadoOperacionalDistribuicao;
+ import com.maragogi.maragobus.enums.StatusDistribuicaoTransporte;
++import com.maragogi.maragobus.enums.StatusReserva;
+ import com.maragogi.maragobus.enums.TipoUsuario;
+ import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
+ import com.maragogi.maragobus.exception.RegraNegocioException;
+@@ -34,6 +35,12 @@ public class DistribuicaoTransporteService {
+     private static final LocalTime INICIO_JANELA_OPERACIONAL = LocalTime.of(11, 0);
+     private static final int TAMANHO_PADRAO = 10;
+     private static final int TAMANHO_MAXIMO = 50;
++    static final String MENSAGEM_SEM_PUBLICACAO = "Ainda não há distribuição divulgada para hoje.";
++    static final String MENSAGEM_ATUALIZADA =
++            "Motorista indicado para a sua faculdade. A indicação é informativa e não garante o transporte.";
++    static final String MENSAGEM_ATUALIZACAO_PENDENTE =
++            "A distribuição está com atualização pendente. A última indicação publicada não confirma o motorista "
++                    + "responsável hoje; consulte novamente mais tarde.";
+ 
+     private final DistribuicaoTransporteRepository distribuicoes;
+     private final ItemDistribuicaoTransporteRepository itensRepository;
+@@ -42,6 +49,7 @@ public class DistribuicaoTransporteService {
+     private final UsuarioRepository usuarios;
+     private final FaculdadeRepository faculdades;
+     private final DataSemFuncionamentoRepository datasSemFuncionamento;
++    private final ReservaRepository reservas;
+     private final RegrasTemporaisReserva regrasTemporaisReserva;
+     private final Clock clock;
+ 
+@@ -53,6 +61,7 @@ public class DistribuicaoTransporteService {
+             UsuarioRepository usuarios,
+             FaculdadeRepository faculdades,
+             DataSemFuncionamentoRepository datasSemFuncionamento,
++            ReservaRepository reservas,
+             RegrasTemporaisReserva regrasTemporaisReserva,
+             Clock clock) {
+         this.distribuicoes = distribuicoes;
+@@ -62,6 +71,7 @@ public class DistribuicaoTransporteService {
+         this.usuarios = usuarios;
+         this.faculdades = faculdades;
+         this.datasSemFuncionamento = datasSemFuncionamento;
++        this.reservas = reservas;
+         this.regrasTemporaisReserva = regrasTemporaisReserva;
+         this.clock = clock.withZone(FUSO);
+     }
+@@ -239,19 +249,26 @@ public class DistribuicaoTransporteService {
+         return mapearDistribuicao(distribuicao, itens);
+     }
+ 
+-    /** Consulta para uso do fluxo do aluno, com a faculdade registrada na reserva confirmada. */
+-    @Transactional(readOnly = true)
+-    public DistribuicaoAlunoResponse consultarParaAluno(@NotNull LocalDate data, UUID faculdadeId) {
+-        var ultima = publicacoes.buscarUltima(data);
+-        if (ultima.isEmpty()) {
+-            return new DistribuicaoAlunoResponse(EstadoOperacionalDistribuicao.SEM_PUBLICACAO, null, null);
++    /**
++     * Consulta do ALUNO titular à última publicação do dia. A data vem do relógio do servidor e a faculdade
++     * do snapshot da reserva confirmada de hoje; nada disso é aceito do chamador. Não cria nem altera dados.
++     */
++    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
++    public DistribuicaoAlunoResponse consultarParaAluno(
++            @NotNull(message = "O aluno é obrigatório.") UUID alunoId) {
++        Usuario aluno = usuarios.findById(alunoId)
++                .orElseThrow(() -> new RecursoNaoEncontradoException("Usuário não encontrado."));
++        if (aluno.getTipoUsuario() != TipoUsuario.ALUNO) {
++            throw new RegraNegocioException("Somente alunos podem consultar a distribuição publicada.");
+         }
+-        var publicacao = ultima.get();
+-        var atribuicao = publicacao.estadoOperacional() == EstadoOperacionalDistribuicao.ATUALIZADA
+-                ? publicacao.atribuicoes().stream().filter(i -> i.faculdadeId().equals(faculdadeId))
+-                        .findFirst().orElse(null)
+-                : null;
+-        return new DistribuicaoAlunoResponse(publicacao.estadoOperacional(), publicacao.numeroVersao(), atribuicao);
++        if (!aluno.podeAutenticar()) {
++            throw new RegraNegocioException("O aluno está inativo.");
++        }
++        LocalDate hoje = LocalDate.now(clock);
++        Reserva reserva = reservas
++                .findByAlunoIdAndDataUtilizacaoAndStatusReserva(alunoId, hoje, StatusReserva.CONFIRMADA)
++                .orElseThrow(() -> new RecursoNaoEncontradoException("Não há reserva confirmada para hoje."));
++        return montarRespostaAluno(hoje, reserva.getFaculdadeIdSnapshot());
+     }
+ 
+     @Transactional(readOnly = true)
+@@ -280,6 +297,36 @@ public class DistribuicaoTransporteService {
+                 ));
+     }
+ 
++    private DistribuicaoAlunoResponse montarRespostaAluno(LocalDate data, UUID faculdadeId) {
++        var ultima = publicacoes.buscarUltima(data);
++        if (ultima.isEmpty()) {
++            return new DistribuicaoAlunoResponse(data, EstadoOperacionalDistribuicao.SEM_PUBLICACAO, false,
++                    null, null, null, MENSAGEM_SEM_PUBLICACAO);
++        }
++        var publicacao = ultima.get();
++        Optional<ItemDistribuicaoResponse> item = faculdadeId == null ? Optional.empty()
++                : publicacao.atribuicoes().stream().filter(i -> faculdadeId.equals(i.faculdadeId())).findFirst();
++        var atribuicao = item.map(i -> new AtribuicaoAlunoResponse(i.faculdadeNome(), i.motoristaNome()));
++
++        // A publicação só vale como indicação atual se a revisão operacional não mudou, a faculdade
++        // da reserva consta do snapshot e o motorista segue elegível agora (cobre perdas de elegibilidade
++        // que o gatilho de revisão não observa, como bloqueio ou habilitação).
++        boolean atual = publicacao.estadoOperacional() == EstadoOperacionalDistribuicao.ATUALIZADA
++                && item.isPresent() && motoristaElegivel(item.get().motoristaId());
++        if (atual) {
++            return new DistribuicaoAlunoResponse(data, EstadoOperacionalDistribuicao.ATUALIZADA, false,
++                    publicacao.numeroVersao(), atribuicao.orElseThrow(), null, MENSAGEM_ATUALIZADA);
++        }
++        return new DistribuicaoAlunoResponse(data, EstadoOperacionalDistribuicao.DESATUALIZADA, true,
++                publicacao.numeroVersao(), null, atribuicao.orElse(null), MENSAGEM_ATUALIZACAO_PENDENTE);
++    }
++
++    private boolean motoristaElegivel(UUID motoristaId) {
++        return motoristaId != null && usuarios.findById(motoristaId)
++                .filter(m -> m.getTipoUsuario() == TipoUsuario.MOTORISTA && m.podeAutenticar())
++                .isPresent();
++    }
++
+     private void auditar(DistribuicaoTransporte distribuicao, AcaoAuditoriaDistribuicao acao,
+                          Usuario editor, LocalDateTime agora, String resumo) {
+         historicoRepository.save(HistoricoDistribuicaoTransporte.builder()
+diff --git a/backend/src/test/java/com/maragogi/maragobus/config/DistribuicaoAlunoSecurityTest.java b/backend/src/test/java/com/maragogi/maragobus/config/DistribuicaoAlunoSecurityTest.java
+new file mode 100644
+index 0000000..143856f
+--- /dev/null
++++ b/backend/src/test/java/com/maragogi/maragobus/config/DistribuicaoAlunoSecurityTest.java
+@@ -0,0 +1,113 @@
++package com.maragogi.maragobus.config;
++
++import com.maragogi.maragobus.controller.AuthController;
++import com.maragogi.maragobus.controller.DistribuicaoAlunoController;
++import com.maragogi.maragobus.dto.distribuicao.DistribuicaoAlunoResponse;
++import com.maragogi.maragobus.entity.SessaoAutenticada;
++import com.maragogi.maragobus.entity.Usuario;
++import com.maragogi.maragobus.enums.EstadoOperacionalDistribuicao;
++import com.maragogi.maragobus.enums.TipoUsuario;
++import com.maragogi.maragobus.repository.SessaoAutenticadaRepository;
++import com.maragogi.maragobus.repository.UsuarioRepository;
++import com.maragogi.maragobus.security.AutenticacaoService;
++import com.maragogi.maragobus.service.DistribuicaoTransporteService;
++import com.maragogi.maragobus.service.UsuarioService;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.EnumSource;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
++import org.springframework.context.annotation.Import;
++import org.springframework.http.MediaType;
++import org.springframework.security.crypto.password.PasswordEncoder;
++import org.springframework.test.context.bean.override.mockito.MockitoBean;
++import org.springframework.test.web.servlet.MockMvc;
++
++import java.time.Instant;
++import java.time.LocalDate;
++import java.util.Optional;
++import java.util.UUID;
++
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.verifyNoInteractions;
++import static org.mockito.Mockito.when;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++/** Regras declarativas de segurança de GET /api/alunos/distribuicao com a cadeia e o JWT reais. */
++@WebMvcTest({AuthController.class, DistribuicaoAlunoController.class})
++@Import({CorsConfig.class, JwtConfig.class, PasswordConfig.class, AutenticacaoService.class})
++class DistribuicaoAlunoSecurityTest {
++    private static final String ROTA = "/api/alunos/distribuicao";
++    private static final String CPF = "52998224725";
++    private static final String SENHA = "SenhaCorreta";
++
++    @Autowired MockMvc mvc;
++    @Autowired PasswordEncoder senhas;
++    @MockitoBean UsuarioRepository usuarios;
++    @MockitoBean SessaoAutenticadaRepository sessoes;
++    @MockitoBean UsuarioService cadastro;
++    @MockitoBean DistribuicaoTransporteService distribuicoes;
++
++    @Test
++    void exigeAutenticacao() throws Exception {
++        mvc.perform(get(ROTA)).andExpect(status().isUnauthorized())
++                .andExpect(header().string("WWW-Authenticate", "Bearer"))
++                .andExpect(jsonPath("$.codigo").value("NAO_AUTENTICADO"));
++        mvc.perform(get(ROTA).header("Authorization", "Bearer invalido")).andExpect(status().isUnauthorized());
++        mvc.perform(get(ROTA).header("Authorization", "Basic dXNlcjpwYXNz")).andExpect(status().isUnauthorized());
++        verifyNoInteractions(distribuicoes);
++    }
++
++    @ParameterizedTest
++    @EnumSource(value = TipoUsuario.class, names = {"MOTORISTA", "ADMIN"})
++    void negaPerfisQueNaoSaoAluno(TipoUsuario perfil) throws Exception {
++        usuario(perfil);
++        mvc.perform(get(ROTA).header("Authorization", "Bearer " + token()))
++                .andExpect(status().isForbidden())
++                .andExpect(jsonPath("$.codigo").value("ACESSO_NEGADO"));
++        verifyNoInteractions(distribuicoes);
++    }
++
++    @Test
++    void permiteAlunoEUsaSomenteAIdentidadeDoToken() throws Exception {
++        var aluno = usuario(TipoUsuario.ALUNO);
++        when(distribuicoes.consultarParaAluno(aluno.getId())).thenReturn(new DistribuicaoAlunoResponse(
++                LocalDate.of(2026, 10, 14), EstadoOperacionalDistribuicao.SEM_PUBLICACAO, false,
++                null, null, null, "Ainda não há distribuição divulgada para hoje."));
++
++        mvc.perform(get(ROTA).param("alunoId", UUID.randomUUID().toString())
++                        .param("faculdadeId", UUID.randomUUID().toString())
++                        .param("data", "2020-01-01")
++                        .header("Authorization", "Bearer " + token()))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.estadoOperacional").value("SEM_PUBLICACAO"));
++        verify(distribuicoes).consultarParaAluno(eq(aluno.getId()));
++    }
++
++    private Usuario usuario(TipoUsuario perfil) {
++        var usuario = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(perfil)
++                .senha(senhas.encode(SENHA)).build();
++        when(usuarios.buscarHashPorCpf(CPF)).thenReturn(Optional.of(usuario.getSenha()));
++        when(usuarios.bloquearPorCpf(CPF)).thenReturn(Optional.of(usuario));
++        when(usuarios.findById(usuario.getId())).thenReturn(Optional.of(usuario));
++        when(sessoes.buscar(any(), eq(usuario.getId()))).thenAnswer(chamada -> Optional.of(
++                new SessaoAutenticada(chamada.getArgument(0), usuario.getId(), Instant.now(),
++                        Instant.now().plusSeconds(900), null)));
++        return usuario;
++    }
++
++    private String token() throws Exception {
++        return com.jayway.jsonpath.JsonPath.read(mvc.perform(post("/api/auth/login")
++                        .contentType(MediaType.APPLICATION_JSON)
++                        .content("""
++                                {"cpf":"%s","senha":"%s"}
++                                """.formatted(CPF, SENHA)))
++                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.accessToken");
++    }
++}
+diff --git a/backend/src/test/java/com/maragogi/maragobus/controller/DistribuicaoAlunoControllerTest.java b/backend/src/test/java/com/maragogi/maragobus/controller/DistribuicaoAlunoControllerTest.java
+new file mode 100644
+index 0000000..986f3e3
+--- /dev/null
++++ b/backend/src/test/java/com/maragogi/maragobus/controller/DistribuicaoAlunoControllerTest.java
+@@ -0,0 +1,279 @@
++package com.maragogi.maragobus.controller;
++
++import com.maragogi.maragobus.domain.reserva.RegrasTemporaisReserva;
++import com.maragogi.maragobus.dto.distribuicao.ItemDistribuicaoResponse;
++import com.maragogi.maragobus.dto.distribuicao.PublicacaoDistribuicaoResponse;
++import com.maragogi.maragobus.entity.Reserva;
++import com.maragogi.maragobus.entity.Usuario;
++import com.maragogi.maragobus.enums.EstadoOperacionalDistribuicao;
++import com.maragogi.maragobus.enums.StatusReserva;
++import com.maragogi.maragobus.enums.TipoUsuario;
++import com.maragogi.maragobus.repository.*;
++import com.maragogi.maragobus.security.AlunoAutenticado;
++import com.maragogi.maragobus.security.MotoristaAutenticado;
++import com.maragogi.maragobus.service.DistribuicaoTransporteService;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.test.context.TestConfiguration;
++import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
++import org.springframework.context.annotation.Bean;
++import org.springframework.context.annotation.Import;
++import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
++import org.springframework.security.core.authority.SimpleGrantedAuthority;
++import org.springframework.test.context.ActiveProfiles;
++import org.springframework.test.context.bean.override.mockito.MockitoBean;
++import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.test.web.servlet.request.RequestPostProcessor;
++
++import java.time.Clock;
++import java.time.LocalDate;
++import java.time.LocalDateTime;
++import java.time.ZoneId;
++import java.util.List;
++import java.util.Optional;
++import java.util.UUID;
++
++import static org.hamcrest.Matchers.containsString;
++import static org.hamcrest.Matchers.not;
++import static org.hamcrest.Matchers.nullValue;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.verifyNoInteractions;
++import static org.mockito.Mockito.when;
++import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++/**
++ * Contrato JSON de GET /api/alunos/distribuicao com o Service real. Os repositórios são simulados e a
++ * sinalização de atualização pendente é fornecida como o PostgreSQL a calcula; o cálculo em si é
++ * provado em DistribuicaoTransporteIntegrationTest.
++ */
++@WebMvcTest(DistribuicaoAlunoController.class)
++@ActiveProfiles("curso-local")
++@Import({DistribuicaoTransporteService.class, RegrasTemporaisReserva.class, DistribuicaoAlunoControllerTest.RelogioTeste.class})
++class DistribuicaoAlunoControllerTest {
++    private static final String ROTA = "/api/alunos/distribuicao";
++    private static final ZoneId FUSO = ZoneId.of("America/Maceio");
++    private static final LocalDate HOJE = LocalDate.of(2026, 10, 14);
++    private static final UUID ALUNO = UUID.randomUUID();
++    private static final UUID FACULDADE_A = UUID.randomUUID();
++    private static final UUID FACULDADE_B = UUID.randomUUID();
++    private static final UUID MOTORISTA_1 = UUID.randomUUID();
++    private static final UUID MOTORISTA_2 = UUID.randomUUID();
++
++    @Autowired private MockMvc mvc;
++    @MockitoBean private DistribuicaoTransporteRepository distribuicoes;
++    @MockitoBean private ItemDistribuicaoTransporteRepository itens;
++    @MockitoBean private HistoricoDistribuicaoTransporteRepository historico;
++    @MockitoBean private PublicacaoDistribuicaoRepository publicacoes;
++    @MockitoBean private UsuarioRepository usuarios;
++    @MockitoBean private FaculdadeRepository faculdades;
++    @MockitoBean private DataSemFuncionamentoRepository calendario;
++    @MockitoBean private ReservaRepository reservas;
++
++    @TestConfiguration(proxyBeanMethods = false)
++    static class RelogioTeste {
++        @Bean
++        Clock clock() {
++            return Clock.fixed(LocalDateTime.of(2026, 10, 14, 12, 0).atZone(FUSO).toInstant(), FUSO);
++        }
++    }
++
++    private final Usuario aluno = Usuario.builder().id(ALUNO).nome("Aluno Fictício")
++            .tipoUsuario(TipoUsuario.ALUNO).build();
++
++    @BeforeEach
++    void preparar() {
++        when(usuarios.findById(ALUNO)).thenReturn(Optional.of(aluno));
++        when(usuarios.findById(MOTORISTA_1)).thenReturn(Optional.of(motorista(MOTORISTA_1, "Motorista Um")));
++        when(usuarios.findById(MOTORISTA_2)).thenReturn(Optional.of(motorista(MOTORISTA_2, "Motorista Dois")));
++        reservaConfirmadaDeHoje(FACULDADE_A);
++    }
++
++    @Test
++    void antesDaPrimeiraPublicacaoInformaAusenciaSemConsultarRascunho() throws Exception {
++        when(publicacoes.buscarUltima(HOJE)).thenReturn(Optional.empty());
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.dataUtilizacao").value("2026-10-14"))
++                .andExpect(jsonPath("$.estadoOperacional").value("SEM_PUBLICACAO"))
++                .andExpect(jsonPath("$.atualizacaoPendente").value(false))
++                .andExpect(jsonPath("$.numeroVersao").value(nullValue()))
++                .andExpect(jsonPath("$.atribuicaoAtual").value(nullValue()))
++                .andExpect(jsonPath("$.ultimaAtribuicaoPublicada").value(nullValue()))
++                .andExpect(jsonPath("$.mensagem").value("Ainda não há distribuição divulgada para hoje."));
++        verifyNoInteractions(distribuicoes, itens, historico);
++    }
++
++    @Test
++    void publicacaoAtualMostraSomenteMotoristaEFaculdadeDoAlunoSemDadosInternos() throws Exception {
++        when(publicacoes.buscarUltima(HOJE)).thenReturn(Optional.of(publicacao(3, EstadoOperacionalDistribuicao.ATUALIZADA)));
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.estadoOperacional").value("ATUALIZADA"))
++                .andExpect(jsonPath("$.atualizacaoPendente").value(false))
++                .andExpect(jsonPath("$.numeroVersao").value(3))
++                .andExpect(jsonPath("$.atribuicaoAtual.faculdadeNome").value("Faculdade A"))
++                .andExpect(jsonPath("$.atribuicaoAtual.motoristaNome").value("Motorista Um"))
++                .andExpect(jsonPath("$.atribuicaoAtual.motoristaId").doesNotExist())
++                .andExpect(jsonPath("$.ultimaAtribuicaoPublicada").value(nullValue()))
++                .andExpect(jsonPath("$.publicadaEm").doesNotExist())
++                .andExpect(jsonPath("$.autorId").doesNotExist())
++                .andExpect(jsonPath("$.autorNome").doesNotExist())
++                .andExpect(jsonPath("$.atribuicoes").doesNotExist())
++                .andExpect(content().string(not(containsString("Autor Publicador"))))
++                .andExpect(content().string(not(containsString("Faculdade B"))))
++                .andExpect(content().string(not(containsString("Motorista Dois"))))
++                .andExpect(content().string(not(containsString(MOTORISTA_1.toString()))))
++                .andExpect(content().string(not(containsString("2026-10-14T"))));
++    }
++
++    @Test
++    void duranteReaberturaMantemUltimaPublicacaoVisivelSemLerRascunho() throws Exception {
++        // Na reabertura a publicação não muda: o rascunho em edição fica fora da consulta do aluno.
++        when(publicacoes.buscarUltima(HOJE)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.estadoOperacional").value("ATUALIZADA"))
++                .andExpect(jsonPath("$.numeroVersao").value(1))
++                .andExpect(jsonPath("$.atribuicaoAtual.motoristaNome").value("Motorista Um"));
++        verifyNoInteractions(distribuicoes, itens, historico);
++    }
++
++    @Test
++    void alteracaoDeReservaIndicaAtualizacaoPendenteSemConfirmarOAntigoMotorista() throws Exception {
++        when(publicacoes.buscarUltima(HOJE)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.DESATUALIZADA)));
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.estadoOperacional").value("DESATUALIZADA"))
++                .andExpect(jsonPath("$.atualizacaoPendente").value(true))
++                .andExpect(jsonPath("$.numeroVersao").value(1))
++                .andExpect(jsonPath("$.atribuicaoAtual").value(nullValue()))
++                .andExpect(jsonPath("$.ultimaAtribuicaoPublicada.motoristaNome").value("Motorista Um"))
++                .andExpect(jsonPath("$.mensagem").value(containsString("atualização pendente")))
++                .andExpect(content().string(not(containsString("Motorista Dois"))));
++    }
++
++    @Test
++    void cancelamentoDeReservaNaoRevelaDistribuicaoDoDia() throws Exception {
++        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(ALUNO, HOJE, StatusReserva.CONFIRMADA))
++                .thenReturn(Optional.empty());
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(status().isNotFound())
++                .andExpect(jsonPath("$.codigo").value("RECURSO_NAO_ENCONTRADO"))
++                .andExpect(content().string(not(containsString("Motorista"))));
++        verifyNoInteractions(publicacoes);
++    }
++
++    @Test
++    void trocaDeMotoristaPublicadaSubstituiAIndicacaoAnterior() throws Exception {
++        when(publicacoes.buscarUltima(HOJE))
++                .thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA, MOTORISTA_1, "Motorista Um")))
++                .thenReturn(Optional.of(publicacao(2, EstadoOperacionalDistribuicao.ATUALIZADA, MOTORISTA_2, "Motorista Dois")));
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(jsonPath("$.numeroVersao").value(1))
++                .andExpect(jsonPath("$.atribuicaoAtual.motoristaNome").value("Motorista Um"));
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(jsonPath("$.numeroVersao").value(2))
++                .andExpect(jsonPath("$.atualizacaoPendente").value(false))
++                .andExpect(jsonPath("$.atribuicaoAtual.motoristaNome").value("Motorista Dois"));
++    }
++
++    @Test
++    void motoristaDesativadoNaoApareceComoResponsavelAtual() throws Exception {
++        var inativo = motorista(MOTORISTA_1, "Motorista Um");
++        inativo.setAtivo(false);
++        when(usuarios.findById(MOTORISTA_1)).thenReturn(Optional.of(inativo));
++        when(publicacoes.buscarUltima(HOJE)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.atualizacaoPendente").value(true))
++                .andExpect(jsonPath("$.atribuicaoAtual").value(nullValue()));
++    }
++
++    @Test
++    void faculdadeSemAtribuicaoFicaPendenteSemNenhumMotorista() throws Exception {
++        reservaConfirmadaDeHoje(UUID.randomUUID());
++        when(publicacoes.buscarUltima(HOJE)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.DESATUALIZADA)));
++
++        mvc.perform(get(ROTA).with(comoAluno(ALUNO)))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.atualizacaoPendente").value(true))
++                .andExpect(jsonPath("$.atribuicaoAtual").value(nullValue()))
++                .andExpect(jsonPath("$.ultimaAtribuicaoPublicada").value(nullValue()))
++                .andExpect(content().string(not(containsString("Motorista Um"))))
++                .andExpect(content().string(not(containsString("Motorista Dois"))));
++    }
++
++    @Test
++    void titularidadeVemSomenteDaSessaoEIgnoraParametrosDaRequisicao() throws Exception {
++        when(publicacoes.buscarUltima(HOJE)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
++
++        mvc.perform(get(ROTA).param("alunoId", UUID.randomUUID().toString())
++                        .param("faculdadeId", FACULDADE_B.toString())
++                        .param("data", "2026-10-15")
++                        .with(comoAluno(ALUNO)))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.dataUtilizacao").value("2026-10-14"))
++                .andExpect(jsonPath("$.atribuicaoAtual.faculdadeNome").value("Faculdade A"));
++        verify(usuarios).findById(ALUNO);
++        verify(reservas).findByAlunoIdAndDataUtilizacaoAndStatusReserva(ALUNO, HOJE, StatusReserva.CONFIRMADA);
++        verify(publicacoes).buscarUltima(HOJE);
++    }
++
++    @Test
++    void identidadeQueNaoEAlunoRecebe403SemConsultarDados() throws Exception {
++        var motoristaComPapelDeAluno = authentication(UsernamePasswordAuthenticationToken.authenticated(
++                new MotoristaAutenticado(MOTORISTA_1), null, List.of(new SimpleGrantedAuthority("ROLE_ALUNO"))));
++        var alunoComPapelDeMotorista = authentication(UsernamePasswordAuthenticationToken.authenticated(
++                new AlunoAutenticado(ALUNO), null, List.of(new SimpleGrantedAuthority("ROLE_MOTORISTA"))));
++
++        mvc.perform(get(ROTA).with(motoristaComPapelDeAluno)).andExpect(status().isForbidden());
++        mvc.perform(get(ROTA).with(alunoComPapelDeMotorista)).andExpect(status().isForbidden());
++        verify(publicacoes, never()).buscarUltima(any());
++        verify(reservas, never()).findByAlunoIdAndDataUtilizacaoAndStatusReserva(any(), any(), any());
++    }
++
++    private void reservaConfirmadaDeHoje(UUID faculdade) {
++        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(ALUNO, HOJE, StatusReserva.CONFIRMADA))
++                .thenReturn(Optional.of(Reserva.builder().aluno(aluno).dataUtilizacao(HOJE)
++                        .faculdadeIdSnapshot(faculdade).build()));
++    }
++
++    private PublicacaoDistribuicaoResponse publicacao(int versao, EstadoOperacionalDistribuicao estado) {
++        return publicacao(versao, estado, MOTORISTA_1, "Motorista Um");
++    }
++
++    private PublicacaoDistribuicaoResponse publicacao(int versao, EstadoOperacionalDistribuicao estado,
++                                                      UUID motoristaDaFaculdadeA, String nomeDoMotoristaDaFaculdadeA) {
++        UUID outro = motoristaDaFaculdadeA.equals(MOTORISTA_1) ? MOTORISTA_2 : MOTORISTA_1;
++        String nomeOutro = motoristaDaFaculdadeA.equals(MOTORISTA_1) ? "Motorista Dois" : "Motorista Um";
++        return new PublicacaoDistribuicaoResponse(versao, UUID.randomUUID(), "Autor Publicador",
++                LocalDateTime.of(2026, 10, 14, 11, 45),
++                List.of(new ItemDistribuicaoResponse(FACULDADE_A, "Faculdade A", motoristaDaFaculdadeA,
++                                nomeDoMotoristaDaFaculdadeA),
++                        new ItemDistribuicaoResponse(FACULDADE_B, "Faculdade B", outro, nomeOutro)),
++                estado);
++    }
++
++    private static Usuario motorista(UUID id, String nome) {
++        return Usuario.builder().id(id).nome(nome).tipoUsuario(TipoUsuario.MOTORISTA).build();
++    }
++
++    private static RequestPostProcessor comoAluno(UUID id) {
++        return authentication(UsernamePasswordAuthenticationToken.authenticated(
++                new AlunoAutenticado(id), null, List.of(new SimpleGrantedAuthority("ROLE_ALUNO"))));
++    }
++}
+diff --git a/backend/src/test/java/com/maragogi/maragobus/integration/DistribuicaoTransporteIntegrationTest.java b/backend/src/test/java/com/maragogi/maragobus/integration/DistribuicaoTransporteIntegrationTest.java
+index 0f591c1..b335d25 100644
+--- a/backend/src/test/java/com/maragogi/maragobus/integration/DistribuicaoTransporteIntegrationTest.java
++++ b/backend/src/test/java/com/maragogi/maragobus/integration/DistribuicaoTransporteIntegrationTest.java
+@@ -6,6 +6,7 @@ import com.maragogi.maragobus.dto.distribuicao.PublicarDistribuicaoRequest;
+ import com.maragogi.maragobus.dto.distribuicao.SalvarDistribuicaoRequest;
+ import com.maragogi.maragobus.entity.*;
+ import com.maragogi.maragobus.enums.*;
++import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
+ import com.maragogi.maragobus.exception.RegraNegocioException;
+ import com.maragogi.maragobus.repository.*;
+ import com.maragogi.maragobus.service.DistribuicaoTransporteService;
+@@ -96,6 +97,8 @@ class DistribuicaoTransporteIntegrationTest {
+     private TransactionTemplate transacao;
+     private UUID motorista1Id;
+     private UUID motorista2Id;
++    private UUID alunoAId;
++    private UUID alunoBId;
+     private UUID faculdadeAId;
+     private UUID faculdadeBId;
+ 
+@@ -151,6 +154,8 @@ class DistribuicaoTransporteIntegrationTest {
+ 
+             motorista1Id = m1.getId();
+             motorista2Id = m2.getId();
++            alunoAId = alunoA.getId();
++            alunoBId = alunoB.getId();
+             faculdadeAId = facA.getId();
+             faculdadeBId = facB.getId();
+         });
+@@ -330,11 +335,11 @@ class DistribuicaoTransporteIntegrationTest {
+     void devePreservarSnapshotERegistrarTransferenciaComAutorReal() {
+         var data = LocalDate.of(2026, 10, 14);
+         assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO,
+-                distribuicaoService.consultarParaAluno(data, faculdadeAId).estadoOperacional());
++                distribuicaoService.consultarParaAluno(alunoAId).estadoOperacional());
+         var primeira = publicarCompleta(data);
+         assertEquals(1, primeira.ultimaPublicacao().numeroVersao());
+-        assertEquals(motorista1Id, distribuicaoService.consultarParaAluno(data, faculdadeAId)
+-                .atribuicaoAtual().motoristaId());
++        assertEquals("Motorista Um", distribuicaoService.consultarParaAluno(alunoAId)
++                .atribuicaoAtual().motoristaNome());
+         var reaberta = distribuicaoService.reabrir(motorista2Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
+         assertEquals(primeira.ultimaPublicacao(), reaberta.ultimaPublicacao());
+         var editada = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(data,
+@@ -398,7 +403,7 @@ class DistribuicaoTransporteIntegrationTest {
+             tx.setRollbackOnly();
+         });
+         assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO,
+-                distribuicaoService.consultarParaAluno(data, faculdadeAId).estadoOperacional());
++                distribuicaoService.consultarParaAluno(alunoAId).estadoOperacional());
+         assertEquals(rascunho, distribuicaoService.consultarPorData(motorista1Id, data));
+         assertEquals(1, distribuicaoService.consultarHistorico(motorista1Id, data, 0, 10).getTotalElements());
+     }
+@@ -552,12 +557,163 @@ class DistribuicaoTransporteIntegrationTest {
+     }
+ 
+     private void assertPendente(LocalDate data, int versao) {
+-        var aluno = distribuicaoService.consultarParaAluno(data, faculdadeAId);
++        var aluno = distribuicaoService.consultarParaAluno(alunoAId);
+         assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, aluno.estadoOperacional());
+         assertEquals(versao, aluno.numeroVersao());
+         assertNull(aluno.atribuicaoAtual());
+     }
+ 
++    // ---- Consulta do aluno: snapshot imutável e sinalização operacional no PostgreSQL ----
++
++    @Test
++    void alunoVeAusenciaAntesDaPrimeiraPublicacaoMesmoComRascunhoCompleto() {
++        criarRascunhoCompleto(LocalDate.of(2026, 10, 14));
++
++        var resposta = distribuicaoService.consultarParaAluno(alunoAId);
++
++        assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO, resposta.estadoOperacional());
++        assertFalse(resposta.atualizacaoPendente());
++        assertNull(resposta.numeroVersao());
++        assertNull(resposta.atribuicaoAtual());
++        assertNull(resposta.ultimaAtribuicaoPublicada());
++    }
++
++    @Test
++    void alunoMantemUltimaPublicacaoDuranteReaberturaEVeNovoMotoristaSoAposPublicarSemAlterarSnapshotAnterior() {
++        var data = LocalDate.of(2026, 10, 14);
++        var primeira = publicarCompleta(data);
++        var reaberta = distribuicaoService.reabrir(motorista2Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
++        var editada = distribuicaoService.salvarRascunho(motorista2Id, new SalvarDistribuicaoRequest(data,
++                reaberta.versao(), List.of(new ItemDistribuicaoRequest(faculdadeAId, motorista2Id),
++                new ItemDistribuicaoRequest(faculdadeBId, motorista2Id))));
++
++        assertEquals(StatusDistribuicaoTransporte.RASCUNHO, distribuicaoService.consultarPorData(motorista1Id, data).status());
++        var durante = distribuicaoService.consultarParaAluno(alunoAId);
++        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, durante.estadoOperacional());
++        assertFalse(durante.atualizacaoPendente());
++        assertEquals(1, durante.numeroVersao());
++        assertEquals("Motorista Um", durante.atribuicaoAtual().motoristaNome());
++
++        distribuicaoService.publicar(motorista2Id, new PublicarDistribuicaoRequest(data, editada.versao()));
++        var depois = distribuicaoService.consultarParaAluno(alunoAId);
++        assertEquals(2, depois.numeroVersao());
++        assertFalse(depois.atualizacaoPendente());
++        assertEquals("Motorista Dois", depois.atribuicaoAtual().motoristaNome());
++        assertEquals(motorista1Id.toString(), jdbc.queryForObject("""
++                select atribuicoes -> 0 ->> 'motorista_id'
++                from publicacoes_distribuicao_transporte where numero_versao = 1
++                """, String.class));
++    }
++
++    @Test
++    void alunoNaoVePublicacaoNaoCommitadaEContinuaNaAnteriorAteOCommit() throws Exception {
++        var data = LocalDate.of(2026, 10, 14);
++        var primeira = publicarCompleta(data);
++        var reaberta = distribuicaoService.reabrir(motorista2Id, new PublicarDistribuicaoRequest(data, primeira.versao()));
++        var publicada = new CountDownLatch(1);
++        var liberarCommit = new CountDownLatch(1);
++        try (var executor = Executors.newFixedThreadPool(1)) {
++            var publicacao = executor.submit(() -> transacao.execute(tx -> {
++                var resposta = distribuicaoService.publicar(motorista2Id,
++                        new PublicarDistribuicaoRequest(data, reaberta.versao()));
++                publicada.countDown();
++                try {
++                    assertTrue(liberarCommit.await(15, TimeUnit.SECONDS));
++                } catch (InterruptedException e) {
++                    Thread.currentThread().interrupt();
++                    throw new IllegalStateException(e);
++                }
++                return resposta;
++            }));
++            try {
++                assertTrue(publicada.await(15, TimeUnit.SECONDS));
++                var durante = distribuicaoService.consultarParaAluno(alunoAId);
++                assertEquals(1, durante.numeroVersao());
++                assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, durante.estadoOperacional());
++            } finally {
++                liberarCommit.countDown();
++            }
++            publicacao.get(15, TimeUnit.SECONDS);
++        }
++        assertEquals(2, distribuicaoService.consultarParaAluno(alunoAId).numeroVersao());
++    }
++
++    @Test
++    void alteracaoDeReservaSinalizaPendenciaSemTratarMotoristaAnteriorComoConfirmacao() {
++        var data = LocalDate.of(2026, 10, 14);
++        publicarCompleta(data);
++        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA,
++                distribuicaoService.consultarParaAluno(alunoAId).estadoOperacional());
++
++        jdbc.update("update reservas set ponto_embarque_nome_snapshot = 'Outro ponto' where aluno_id = ?", alunoBId);
++
++        var pendente = distribuicaoService.consultarParaAluno(alunoAId);
++        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, pendente.estadoOperacional());
++        assertTrue(pendente.atualizacaoPendente());
++        assertEquals(1, pendente.numeroVersao());
++        assertNull(pendente.atribuicaoAtual());
++        assertEquals("Motorista Um", pendente.ultimaAtribuicaoPublicada().motoristaNome());
++    }
++
++    @Test
++    void cancelamentoDaReservaEncerraAConsultaDoTitularEMarcaPendenciaParaOsDemais() {
++        var data = LocalDate.of(2026, 10, 14);
++        publicarCompleta(data);
++
++        jdbc.update("update reservas set status_reserva = 'CANCELADA_PELO_ALUNO' where aluno_id = ?", alunoAId);
++
++        assertThrows(RecursoNaoEncontradoException.class, () -> distribuicaoService.consultarParaAluno(alunoAId));
++        var outro = distribuicaoService.consultarParaAluno(alunoBId);
++        assertTrue(outro.atualizacaoPendente());
++        assertNull(outro.atribuicaoAtual());
++        assertEquals("Motorista Dois", outro.ultimaAtribuicaoPublicada().motoristaNome());
++    }
++
++    @Test
++    void motoristaDesativadoOuBloqueadoNaoApareceComoResponsavelAtualDoAluno() {
++        var data = LocalDate.of(2026, 10, 14);
++        publicarCompleta(data);
++
++        // Bloqueio não passa pelo gatilho de revisão: a consulta reavalia a elegibilidade do motorista.
++        jdbc.update("update usuarios set bloqueado = true where id = ?", motorista1Id);
++        var bloqueado = distribuicaoService.consultarParaAluno(alunoAId);
++        assertTrue(bloqueado.atualizacaoPendente());
++        assertNull(bloqueado.atribuicaoAtual());
++        assertEquals("Motorista Um", bloqueado.ultimaAtribuicaoPublicada().motoristaNome());
++        var semAlteracao = distribuicaoService.consultarParaAluno(alunoBId);
++        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, semAlteracao.estadoOperacional());
++        assertEquals("Motorista Dois", semAlteracao.atribuicaoAtual().motoristaNome());
++
++        // Desativação aciona o gatilho e invalida a publicação do dia para todos.
++        jdbc.update("update usuarios set ativo = false where id = ?", motorista2Id);
++        var desativado = distribuicaoService.consultarParaAluno(alunoBId);
++        assertTrue(desativado.atualizacaoPendente());
++        assertNull(desativado.atribuicaoAtual());
++        assertEquals("Motorista Dois", desativado.ultimaAtribuicaoPublicada().motoristaNome());
++    }
++
++    @Test
++    void faculdadeSemAtribuicaoNaPublicacaoFicaPendenteSemMotoristaEExigeNovaCobertura() {
++        var data = LocalDate.of(2026, 10, 14);
++        publicarCompleta(data);
++        var faculdadeCId = transacao.execute(status ->
++                faculdades.save(Faculdade.builder().nome("Faculdade C").build()).getId());
++
++        jdbc.update("""
++                update reservas set faculdade_id_snapshot = ?, faculdade_nome_snapshot = 'Faculdade C'
++                where aluno_id = ?
++                """, faculdadeCId, alunoAId);
++
++        var semAtribuicao = distribuicaoService.consultarParaAluno(alunoAId);
++        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, semAtribuicao.estadoOperacional());
++        assertTrue(semAtribuicao.atualizacaoPendente());
++        assertNull(semAtribuicao.atribuicaoAtual());
++        assertNull(semAtribuicao.ultimaAtribuicaoPublicada());
++        var versaoAtual = distribuicaoService.consultarPorData(motorista1Id, data).versao();
++        assertThrows(RegraNegocioException.class, () -> distribuicaoService.publicar(motorista1Id,
++                new PublicarDistribuicaoRequest(data, versaoAtual)));
++    }
++
+     @Test
+     void deveSerializarEdicoesSimultaneasERejeitarVersaoObsoletaNoPostgres() throws Exception {
+         LocalDate data = LocalDate.of(2026, 10, 14);
+diff --git a/backend/src/test/java/com/maragogi/maragobus/service/DistribuicaoTransporteServiceTest.java b/backend/src/test/java/com/maragogi/maragobus/service/DistribuicaoTransporteServiceTest.java
+index 799411d..20e38b0 100644
+--- a/backend/src/test/java/com/maragogi/maragobus/service/DistribuicaoTransporteServiceTest.java
++++ b/backend/src/test/java/com/maragogi/maragobus/service/DistribuicaoTransporteServiceTest.java
+@@ -1,13 +1,19 @@
+ package com.maragogi.maragobus.service;
+ 
+ import com.maragogi.maragobus.domain.reserva.RegrasTemporaisReserva;
++import com.maragogi.maragobus.dto.distribuicao.AtribuicaoAlunoResponse;
+ import com.maragogi.maragobus.dto.distribuicao.ItemDistribuicaoRequest;
++import com.maragogi.maragobus.dto.distribuicao.ItemDistribuicaoResponse;
++import com.maragogi.maragobus.dto.distribuicao.PublicacaoDistribuicaoResponse;
+ import com.maragogi.maragobus.dto.distribuicao.PublicarDistribuicaoRequest;
+ import com.maragogi.maragobus.dto.distribuicao.SalvarDistribuicaoRequest;
+ import com.maragogi.maragobus.entity.*;
+ import com.maragogi.maragobus.enums.AcaoAuditoriaDistribuicao;
++import com.maragogi.maragobus.enums.EstadoOperacionalDistribuicao;
+ import com.maragogi.maragobus.enums.StatusDistribuicaoTransporte;
++import com.maragogi.maragobus.enums.StatusReserva;
+ import com.maragogi.maragobus.enums.TipoUsuario;
++import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
+ import com.maragogi.maragobus.exception.RegraNegocioException;
+ import com.maragogi.maragobus.repository.*;
+ import org.junit.jupiter.api.Test;
+@@ -41,6 +47,7 @@ class DistribuicaoTransporteServiceTest {
+     @Mock PublicacaoDistribuicaoRepository publicacoes;
+     @Mock FaculdadeRepository faculdades;
+     @Mock DataSemFuncionamentoRepository datasSemFuncionamento;
++    @Mock ReservaRepository reservas;
+ 
+     private final Usuario motorista1 = Usuario.builder()
+             .id(UUID.randomUUID()).nome("Carlos Motorista").tipoUsuario(TipoUsuario.MOTORISTA).build();
+@@ -57,7 +64,7 @@ class DistribuicaoTransporteServiceTest {
+         );
+         return new DistribuicaoTransporteService(
+                 distribuicoes, itensRepository, historicoRepository, publicacoes, usuarios, faculdades,
+-                datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock
++                datasSemFuncionamento, reservas, new RegrasTemporaisReserva(clock), clock
+         );
+     }
+ 
+@@ -179,4 +186,167 @@ class DistribuicaoTransporteServiceTest {
+         assertTrue(erro.getMessage().contains("Todas as faculdades com reservas confirmadas devem estar cobertas"));
+         verify(historicoRepository, never()).save(any());
+     }
++
++    // ---- Consulta do aluno (GET /api/alunos/distribuicao) ----
++
++    private final Usuario aluno = Usuario.builder()
++            .id(UUID.randomUUID()).nome("Aluno Titular").tipoUsuario(TipoUsuario.ALUNO).build();
++
++    private void alunoComReservaHoje(UUID faculdadeSnapshot) {
++        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
++        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), data, StatusReserva.CONFIRMADA))
++                .thenReturn(Optional.of(Reserva.builder().aluno(aluno).dataUtilizacao(data)
++                        .faculdadeIdSnapshot(faculdadeSnapshot).build()));
++    }
++
++    private PublicacaoDistribuicaoResponse publicacao(int versao, EstadoOperacionalDistribuicao estado) {
++        return new PublicacaoDistribuicaoResponse(versao, UUID.randomUUID(), "Autor Publicador",
++                LocalDateTime.of(2026, 10, 14, 11, 30),
++                List.of(new ItemDistribuicaoResponse(faculdadeA.getId(), faculdadeA.getNome(),
++                                motorista1.getId(), motorista1.getNome()),
++                        new ItemDistribuicaoResponse(faculdadeB.getId(), faculdadeB.getNome(),
++                                motorista2.getId(), motorista2.getNome())),
++                estado);
++    }
++
++    @Test
++    void alunoDeveReceberAusenciaQuandoNaoHaPublicacao() {
++        alunoComReservaHoje(faculdadeA.getId());
++        when(publicacoes.buscarUltima(data)).thenReturn(Optional.empty());
++
++        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
++
++        assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO, resposta.estadoOperacional());
++        assertFalse(resposta.atualizacaoPendente());
++        assertEquals(data, resposta.dataUtilizacao());
++        assertNull(resposta.numeroVersao());
++        assertNull(resposta.atribuicaoAtual());
++        assertNull(resposta.ultimaAtribuicaoPublicada());
++        assertEquals(DistribuicaoTransporteService.MENSAGEM_SEM_PUBLICACAO, resposta.mensagem());
++        verifyNoInteractions(distribuicoes, itensRepository);
++    }
++
++    @Test
++    void alunoDeveVerSomenteAAtribuicaoDaPropriaFaculdadeNaPublicacaoAtual() {
++        alunoComReservaHoje(faculdadeA.getId());
++        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(2, EstadoOperacionalDistribuicao.ATUALIZADA)));
++        when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
++
++        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
++
++        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, resposta.estadoOperacional());
++        assertFalse(resposta.atualizacaoPendente());
++        assertEquals(2, resposta.numeroVersao());
++        assertEquals(new AtribuicaoAlunoResponse("Faculdade A", "Carlos Motorista"), resposta.atribuicaoAtual());
++        assertNull(resposta.ultimaAtribuicaoPublicada());
++        assertEquals(DistribuicaoTransporteService.MENSAGEM_ATUALIZADA, resposta.mensagem());
++    }
++
++    @Test
++    void alunoDeveReceberPendenciaSemTratarMotoristaAnteriorComoConfirmacao() {
++        alunoComReservaHoje(faculdadeA.getId());
++        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.DESATUALIZADA)));
++
++        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
++
++        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, resposta.estadoOperacional());
++        assertTrue(resposta.atualizacaoPendente());
++        assertEquals(1, resposta.numeroVersao());
++        assertNull(resposta.atribuicaoAtual());
++        assertEquals(new AtribuicaoAlunoResponse("Faculdade A", "Carlos Motorista"), resposta.ultimaAtribuicaoPublicada());
++        assertEquals(DistribuicaoTransporteService.MENSAGEM_ATUALIZACAO_PENDENTE, resposta.mensagem());
++        verify(usuarios, never()).findById(motorista1.getId());
++    }
++
++    @Test
++    void alunoDeFaculdadeSemAtribuicaoNaPublicacaoDeveFicarComPendenciaESemMotorista() {
++        var faculdadeC = UUID.randomUUID();
++        alunoComReservaHoje(faculdadeC);
++        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
++
++        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
++
++        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, resposta.estadoOperacional());
++        assertTrue(resposta.atualizacaoPendente());
++        assertNull(resposta.atribuicaoAtual());
++        assertNull(resposta.ultimaAtribuicaoPublicada());
++    }
++
++    @Test
++    void reservaLegadaSemFaculdadeNaoDeveReceberMotorista() {
++        alunoComReservaHoje(null);
++        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
++
++        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
++
++        assertTrue(resposta.atualizacaoPendente());
++        assertNull(resposta.atribuicaoAtual());
++        assertNull(resposta.ultimaAtribuicaoPublicada());
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"inativo", "bloqueado", "desabilitado", "ativacaoPendente", "semCadastro", "outroPerfil"})
++    void motoristaQuePerdeuElegibilidadeNaoDeveAparecerComoResponsavelAtual(String perda) {
++        alunoComReservaHoje(faculdadeA.getId());
++        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
++        var atual = Usuario.builder().id(motorista1.getId()).nome(motorista1.getNome())
++                .tipoUsuario(TipoUsuario.MOTORISTA).build();
++        switch (perda) {
++            case "inativo" -> atual.setAtivo(false);
++            case "bloqueado" -> atual.setBloqueado(true);
++            case "desabilitado" -> atual.setHabilitado(false);
++            case "ativacaoPendente" -> atual.setAtivacaoPendente(true);
++            case "outroPerfil" -> atual.setTipoUsuario(TipoUsuario.ADMIN);
++            default -> atual = null;
++        }
++        when(usuarios.findById(motorista1.getId())).thenReturn(Optional.ofNullable(atual));
++
++        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
++
++        assertTrue(resposta.atualizacaoPendente());
++        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, resposta.estadoOperacional());
++        assertNull(resposta.atribuicaoAtual());
++        assertEquals("Carlos Motorista", resposta.ultimaAtribuicaoPublicada().motoristaNome());
++    }
++
++    @Test
++    void alunoSemReservaConfirmadaHojeNaoDeveConsultarPublicacao() {
++        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
++        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), data, StatusReserva.CONFIRMADA))
++                .thenReturn(Optional.empty());
++
++        assertThrows(RecursoNaoEncontradoException.class,
++                () -> service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId()));
++        verifyNoInteractions(publicacoes);
++    }
++
++    @Test
++    void consultaDeveUsarADataDoRelogioDoServidorEmMaceio() {
++        // 23:30 de 14/10 em Maceió já é 15/10 em UTC: a data do negócio deve seguir o fuso de Maceió.
++        alunoComReservaHoje(faculdadeA.getId());
++        when(publicacoes.buscarUltima(data)).thenReturn(Optional.empty());
++
++        var resposta = service("2026-10-14T23:30:00").consultarParaAluno(aluno.getId());
++
++        assertEquals(data, resposta.dataUtilizacao());
++        verify(publicacoes).buscarUltima(data);
++    }
++
++    @Test
++    void consultaDoAlunoDeveRejeitarUsuarioInexistenteInativoOuDeOutroPerfil() {
++        var inexistente = UUID.randomUUID();
++        when(usuarios.findById(inexistente)).thenReturn(Optional.empty());
++        assertThrows(RecursoNaoEncontradoException.class,
++                () -> service("2026-10-14T12:00:00").consultarParaAluno(inexistente));
++
++        when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
++        assertThrows(RegraNegocioException.class,
++                () -> service("2026-10-14T12:00:00").consultarParaAluno(motorista1.getId()));
++
++        var inativo = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(TipoUsuario.ALUNO).ativo(false).build();
++        when(usuarios.findById(inativo.getId())).thenReturn(Optional.of(inativo));
++        assertThrows(RegraNegocioException.class,
++                () -> service("2026-10-14T12:00:00").consultarParaAluno(inativo.getId()));
++        verifyNoInteractions(reservas, publicacoes);
++    }
+ }
+-- 
+2.43.0
+

@@ -1,13 +1,19 @@
 package com.maragogi.maragobus.service;
 
 import com.maragogi.maragobus.domain.reserva.RegrasTemporaisReserva;
+import com.maragogi.maragobus.dto.distribuicao.AtribuicaoAlunoResponse;
 import com.maragogi.maragobus.dto.distribuicao.ItemDistribuicaoRequest;
+import com.maragogi.maragobus.dto.distribuicao.ItemDistribuicaoResponse;
+import com.maragogi.maragobus.dto.distribuicao.PublicacaoDistribuicaoResponse;
 import com.maragogi.maragobus.dto.distribuicao.PublicarDistribuicaoRequest;
 import com.maragogi.maragobus.dto.distribuicao.SalvarDistribuicaoRequest;
 import com.maragogi.maragobus.entity.*;
 import com.maragogi.maragobus.enums.AcaoAuditoriaDistribuicao;
+import com.maragogi.maragobus.enums.EstadoOperacionalDistribuicao;
 import com.maragogi.maragobus.enums.StatusDistribuicaoTransporte;
+import com.maragogi.maragobus.enums.StatusReserva;
 import com.maragogi.maragobus.enums.TipoUsuario;
+import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.repository.*;
 import org.junit.jupiter.api.Test;
@@ -41,6 +47,7 @@ class DistribuicaoTransporteServiceTest {
     @Mock PublicacaoDistribuicaoRepository publicacoes;
     @Mock FaculdadeRepository faculdades;
     @Mock DataSemFuncionamentoRepository datasSemFuncionamento;
+    @Mock ReservaRepository reservas;
 
     private final Usuario motorista1 = Usuario.builder()
             .id(UUID.randomUUID()).nome("Carlos Motorista").tipoUsuario(TipoUsuario.MOTORISTA).build();
@@ -57,7 +64,7 @@ class DistribuicaoTransporteServiceTest {
         );
         return new DistribuicaoTransporteService(
                 distribuicoes, itensRepository, historicoRepository, publicacoes, usuarios, faculdades,
-                datasSemFuncionamento, new RegrasTemporaisReserva(clock), clock
+                datasSemFuncionamento, reservas, new RegrasTemporaisReserva(clock), clock
         );
     }
 
@@ -178,5 +185,168 @@ class DistribuicaoTransporteServiceTest {
                 () -> service("2026-10-14T11:00:00").publicar(motorista1.getId(), new PublicarDistribuicaoRequest(data, 0L)));
         assertTrue(erro.getMessage().contains("Todas as faculdades com reservas confirmadas devem estar cobertas"));
         verify(historicoRepository, never()).save(any());
+    }
+
+    // ---- Consulta do aluno (GET /api/alunos/distribuicao) ----
+
+    private final Usuario aluno = Usuario.builder()
+            .id(UUID.randomUUID()).nome("Aluno Titular").tipoUsuario(TipoUsuario.ALUNO).build();
+
+    private void alunoComReservaHoje(UUID faculdadeSnapshot) {
+        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), data, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.of(Reserva.builder().aluno(aluno).dataUtilizacao(data)
+                        .faculdadeIdSnapshot(faculdadeSnapshot).build()));
+    }
+
+    private PublicacaoDistribuicaoResponse publicacao(int versao, EstadoOperacionalDistribuicao estado) {
+        return new PublicacaoDistribuicaoResponse(versao, UUID.randomUUID(), "Autor Publicador",
+                LocalDateTime.of(2026, 10, 14, 11, 30),
+                List.of(new ItemDistribuicaoResponse(faculdadeA.getId(), faculdadeA.getNome(),
+                                motorista1.getId(), motorista1.getNome()),
+                        new ItemDistribuicaoResponse(faculdadeB.getId(), faculdadeB.getNome(),
+                                motorista2.getId(), motorista2.getNome())),
+                estado);
+    }
+
+    @Test
+    void alunoDeveReceberAusenciaQuandoNaoHaPublicacao() {
+        alunoComReservaHoje(faculdadeA.getId());
+        when(publicacoes.buscarUltima(data)).thenReturn(Optional.empty());
+
+        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
+
+        assertEquals(EstadoOperacionalDistribuicao.SEM_PUBLICACAO, resposta.estadoOperacional());
+        assertFalse(resposta.atualizacaoPendente());
+        assertEquals(data, resposta.dataUtilizacao());
+        assertNull(resposta.numeroVersao());
+        assertNull(resposta.atribuicaoAtual());
+        assertNull(resposta.ultimaAtribuicaoPublicada());
+        assertEquals(DistribuicaoTransporteService.MENSAGEM_SEM_PUBLICACAO, resposta.mensagem());
+        verifyNoInteractions(distribuicoes, itensRepository);
+    }
+
+    @Test
+    void alunoDeveVerSomenteAAtribuicaoDaPropriaFaculdadeNaPublicacaoAtual() {
+        alunoComReservaHoje(faculdadeA.getId());
+        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(2, EstadoOperacionalDistribuicao.ATUALIZADA)));
+        when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
+
+        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
+
+        assertEquals(EstadoOperacionalDistribuicao.ATUALIZADA, resposta.estadoOperacional());
+        assertFalse(resposta.atualizacaoPendente());
+        assertEquals(2, resposta.numeroVersao());
+        assertEquals(new AtribuicaoAlunoResponse("Faculdade A", "Carlos Motorista"), resposta.atribuicaoAtual());
+        assertNull(resposta.ultimaAtribuicaoPublicada());
+        assertEquals(DistribuicaoTransporteService.MENSAGEM_ATUALIZADA, resposta.mensagem());
+    }
+
+    @Test
+    void alunoDeveReceberPendenciaSemTratarMotoristaAnteriorComoConfirmacao() {
+        alunoComReservaHoje(faculdadeA.getId());
+        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.DESATUALIZADA)));
+
+        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
+
+        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, resposta.estadoOperacional());
+        assertTrue(resposta.atualizacaoPendente());
+        assertEquals(1, resposta.numeroVersao());
+        assertNull(resposta.atribuicaoAtual());
+        assertEquals(new AtribuicaoAlunoResponse("Faculdade A", "Carlos Motorista"), resposta.ultimaAtribuicaoPublicada());
+        assertEquals(DistribuicaoTransporteService.MENSAGEM_ATUALIZACAO_PENDENTE, resposta.mensagem());
+        verify(usuarios, never()).findById(motorista1.getId());
+    }
+
+    @Test
+    void alunoDeFaculdadeSemAtribuicaoNaPublicacaoDeveFicarComPendenciaESemMotorista() {
+        var faculdadeC = UUID.randomUUID();
+        alunoComReservaHoje(faculdadeC);
+        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
+
+        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
+
+        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, resposta.estadoOperacional());
+        assertTrue(resposta.atualizacaoPendente());
+        assertNull(resposta.atribuicaoAtual());
+        assertNull(resposta.ultimaAtribuicaoPublicada());
+    }
+
+    @Test
+    void reservaLegadaSemFaculdadeNaoDeveReceberMotorista() {
+        alunoComReservaHoje(null);
+        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
+
+        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
+
+        assertTrue(resposta.atualizacaoPendente());
+        assertNull(resposta.atribuicaoAtual());
+        assertNull(resposta.ultimaAtribuicaoPublicada());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"inativo", "bloqueado", "desabilitado", "ativacaoPendente", "semCadastro", "outroPerfil"})
+    void motoristaQuePerdeuElegibilidadeNaoDeveAparecerComoResponsavelAtual(String perda) {
+        alunoComReservaHoje(faculdadeA.getId());
+        when(publicacoes.buscarUltima(data)).thenReturn(Optional.of(publicacao(1, EstadoOperacionalDistribuicao.ATUALIZADA)));
+        var atual = Usuario.builder().id(motorista1.getId()).nome(motorista1.getNome())
+                .tipoUsuario(TipoUsuario.MOTORISTA).build();
+        switch (perda) {
+            case "inativo" -> atual.setAtivo(false);
+            case "bloqueado" -> atual.setBloqueado(true);
+            case "desabilitado" -> atual.setHabilitado(false);
+            case "ativacaoPendente" -> atual.setAtivacaoPendente(true);
+            case "outroPerfil" -> atual.setTipoUsuario(TipoUsuario.ADMIN);
+            default -> atual = null;
+        }
+        when(usuarios.findById(motorista1.getId())).thenReturn(Optional.ofNullable(atual));
+
+        var resposta = service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId());
+
+        assertTrue(resposta.atualizacaoPendente());
+        assertEquals(EstadoOperacionalDistribuicao.DESATUALIZADA, resposta.estadoOperacional());
+        assertNull(resposta.atribuicaoAtual());
+        assertEquals("Carlos Motorista", resposta.ultimaAtribuicaoPublicada().motoristaNome());
+    }
+
+    @Test
+    void alunoSemReservaConfirmadaHojeNaoDeveConsultarPublicacao() {
+        when(usuarios.findById(aluno.getId())).thenReturn(Optional.of(aluno));
+        when(reservas.findByAlunoIdAndDataUtilizacaoAndStatusReserva(aluno.getId(), data, StatusReserva.CONFIRMADA))
+                .thenReturn(Optional.empty());
+
+        assertThrows(RecursoNaoEncontradoException.class,
+                () -> service("2026-10-14T12:00:00").consultarParaAluno(aluno.getId()));
+        verifyNoInteractions(publicacoes);
+    }
+
+    @Test
+    void consultaDeveUsarADataDoRelogioDoServidorEmMaceio() {
+        // 23:30 de 14/10 em Maceió já é 15/10 em UTC: a data do negócio deve seguir o fuso de Maceió.
+        alunoComReservaHoje(faculdadeA.getId());
+        when(publicacoes.buscarUltima(data)).thenReturn(Optional.empty());
+
+        var resposta = service("2026-10-14T23:30:00").consultarParaAluno(aluno.getId());
+
+        assertEquals(data, resposta.dataUtilizacao());
+        verify(publicacoes).buscarUltima(data);
+    }
+
+    @Test
+    void consultaDoAlunoDeveRejeitarUsuarioInexistenteInativoOuDeOutroPerfil() {
+        var inexistente = UUID.randomUUID();
+        when(usuarios.findById(inexistente)).thenReturn(Optional.empty());
+        assertThrows(RecursoNaoEncontradoException.class,
+                () -> service("2026-10-14T12:00:00").consultarParaAluno(inexistente));
+
+        when(usuarios.findById(motorista1.getId())).thenReturn(Optional.of(motorista1));
+        assertThrows(RegraNegocioException.class,
+                () -> service("2026-10-14T12:00:00").consultarParaAluno(motorista1.getId()));
+
+        var inativo = Usuario.builder().id(UUID.randomUUID()).tipoUsuario(TipoUsuario.ALUNO).ativo(false).build();
+        when(usuarios.findById(inativo.getId())).thenReturn(Optional.of(inativo));
+        assertThrows(RegraNegocioException.class,
+                () -> service("2026-10-14T12:00:00").consultarParaAluno(inativo.getId()));
+        verifyNoInteractions(reservas, publicacoes);
     }
 }
