@@ -379,7 +379,7 @@ public class DistribuicaoTransporteService {
     private void validarDataEJanelaOperacional(LocalDate data, LocalDateTime agora) {
         validarJanelaOperacional(data, agora);
         datasSemFuncionamento.bloquearCalendarioParaLeitura();
-        if (!regrasTemporaisReserva.ehDiaTransporte(data) || datasSemFuncionamento.existsByData(data)) {
+        if (!regrasTemporaisReserva.ehDiaTransporte(data) || datasSemFuncionamento.existsByDataAndEstado(data, com.maragogi.maragobus.enums.EstadoDataSemFuncionamento.ATIVA)) {
             throw new RegraNegocioException("Não há funcionamento do transporte na data informada.");
         }
     }

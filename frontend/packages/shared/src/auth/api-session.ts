@@ -1,13 +1,14 @@
 import type { AuthCredentials } from './contracts'
+import { connectionError, HttpError, readHttpError } from '../api/http-error'
 
 interface TokenPair {
   accessToken: string
   refreshToken: string
 }
 
-export class ApiSessionError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message)
+export class ApiSessionError extends HttpError {
+  constructor(...args: ConstructorParameters<typeof HttpError>) {
+    super(...args)
     this.name = 'ApiSessionError'
   }
 }
@@ -43,7 +44,7 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     try {
       return await fetcher(url.href, { ...init, headers, credentials: 'omit', redirect: 'error' })
     } catch {
-      throw new ApiSessionError(0, 'Não foi possível conectar à API.')
+      throw connectionError(ApiSessionError)
     }
   }
 
@@ -55,9 +56,8 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     }, accessToken)
   }
 
-  async function readTokens(response: Response, unauthorized: () => ApiSessionError): Promise<TokenPair> {
-    if (response.status === 401) throw unauthorized()
-    if (!response.ok) throw new ApiSessionError(response.status, 'A API não concluiu a autenticação.')
+  async function readTokens(response: Response, unauthorizedMessage?: string): Promise<TokenPair> {
+    if (!response.ok) throw await readHttpError(response, { ErrorType: ApiSessionError, unauthorizedMessage })
     const payload: unknown = await response.json().catch(() => null)
     const pair = payload as Partial<TokenPair & { tokenType: string }> | null
     if (pair?.tokenType !== 'Bearer' || typeof pair.accessToken !== 'string' || !pair.accessToken
@@ -73,7 +73,7 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     if (!refresh) {
       refresh = (async () => {
         try {
-          const next = await readTokens(await post('/api/auth/refresh', { refreshToken: previous.refreshToken }), expired)
+          const next = await readTokens(await post('/api/auth/refresh', { refreshToken: previous.refreshToken }))
           if (current !== revision) throw expired()
           tokens = next
           return next
@@ -93,7 +93,7 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     clear()
     const current = revision
     const next = await readTokens(await post('/api/auth/login', { cpf, senha: password }),
-      () => new ApiSessionError(401, 'CPF ou senha incorretos.'))
+      'CPF ou senha incorretos.')
     if (current !== revision) throw expired()
     tokens = next
   }
@@ -110,7 +110,7 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     if (current !== revision) throw expired()
     if (retried.status === 401) {
       clear()
-      throw expired()
+      throw await readHttpError(retried, { ErrorType: ApiSessionError })
     }
     return retried
   }
@@ -120,7 +120,7 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     try {
       if (tokens) {
         const response = await request('/api/auth/logout', { method: 'POST' })
-        if (!response.ok) throw new ApiSessionError(response.status, 'A API não confirmou a saída.')
+        if (!response.ok) throw await readHttpError(response, { ErrorType: ApiSessionError })
       }
     } finally {
       if (current === revision) clear()
@@ -134,7 +134,7 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ senhaAtual, novaSenha }),
     })
-    if (!response.ok) throw new ApiSessionError(response.status, 'A API não confirmou a troca de senha.')
+    if (!response.ok) throw await readHttpError(response, { ErrorType: ApiSessionError })
     if (current === revision) clear()
   }
 

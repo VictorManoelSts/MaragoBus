@@ -1,4 +1,5 @@
 import { ApiSessionError, createApiSession } from './api-session'
+import { readHttpError } from '../api/http-error'
 import { AuthError } from './contracts'
 import type { AuthCredentials, AuthRole, SessionUser } from './contracts'
 import { clearDriverDemoSession } from './driver-demo'
@@ -20,10 +21,7 @@ function realClient() {
 
 async function readSession(): Promise<SessionUser> {
   const response = await realClient().request('/api/auth/session')
-  if (!response.ok) {
-    throw new ApiSessionError(response.status, response.status === 403
-      ? 'Acesso à sessão negado.' : 'Não foi possível consultar a sessão.')
-  }
+  if (!response.ok) throw await readHttpError(response, { ErrorType: ApiSessionError })
   const data = await response.json().catch(() => null)
   if (typeof data?.id !== 'string' || !data.id || typeof data.nome !== 'string' || !data.nome.trim()
       || typeof data.tipoUsuario !== 'string' || !Object.hasOwn(roles, data.tipoUsuario) || typeof data.alteracaoSenhaObrigatoria !== 'boolean') {

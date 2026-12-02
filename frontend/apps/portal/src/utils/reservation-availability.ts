@@ -43,28 +43,34 @@ export function isRegularTravelDay(date: TravelDate): boolean {
   return weekday >= 1 && weekday <= 5
 }
 
-function adjacentRegularTravelDay(date: TravelDate, direction: 1 | -1): TravelDate {
+function adjacentEffectiveTravelDay(
+  date: TravelDate, direction: 1 | -1, closures: readonly TransportClosure[],
+): TravelDate {
   const cursor = civilDate(date)
   do {
     cursor.setUTCDate(cursor.getUTCDate() + direction)
     date = cursor.toISOString().slice(0, 10)
-  } while (!isRegularTravelDay(date))
+  } while (!isRegularTravelDay(date) || findTransportClosure(date, closures))
   return date
 }
 
 export function nextRegularTravelDay(date: TravelDate): TravelDate {
-  return adjacentRegularTravelDay(date, 1)
+  return adjacentEffectiveTravelDay(date, 1, [])
 }
 
 export function findTransportClosure(date: TravelDate, closures: readonly TransportClosure[]) {
   return closures.find(closure => closure.date === date)
 }
 
-export function getReservationWindow(travelDate: TravelDate): ReservationWindow {
-  if (!isRegularTravelDay(travelDate)) throw new RangeError('A viagem deve ocorrer em um dia regular.')
+export function getReservationWindow(
+  travelDate: TravelDate, closures: readonly TransportClosure[] = [],
+): ReservationWindow {
+  if (!isRegularTravelDay(travelDate) || findTransportClosure(travelDate, closures)) {
+    throw new RangeError('A viagem deve ocorrer em um dia com transporte.')
+  }
   return {
     travelDate,
-    opensAt: transportInstant(adjacentRegularTravelDay(travelDate, -1), '17'),
+    opensAt: transportInstant(adjacentEffectiveTravelDay(travelDate, -1, closures), '17'),
     closesAt: getReservationClosingTime(travelDate),
   }
 }
@@ -73,21 +79,15 @@ export function isReservationWindowOpen(window: ReservationWindow, reference: Da
   return reference >= window.opensAt && reference < window.closesAt
 }
 
-function hasKnownWindow(date: TravelDate, closures: readonly TransportClosure[]): boolean {
-  // An interruption on the normal opening day leaves the following opening undefined.
-  return !findTransportClosure(date, closures)
-    && !findTransportClosure(adjacentRegularTravelDay(date, -1), closures)
-}
-
 export function getNextReservationOpening(
   reference: Date, closures: readonly TransportClosure[] = [],
 ): ReservationWindow {
   const today = getTransportDate(reference)
-  let date = nextRegularTravelDay(today)
+  let date = adjacentEffectiveTravelDay(today, 1, closures)
   while (true) {
-    const window = getReservationWindow(date)
-    if (window.opensAt > reference && hasKnownWindow(date, closures)) return window
-    date = nextRegularTravelDay(date)
+    const window = getReservationWindow(date, closures)
+    if (window.opensAt > reference) return window
+    date = adjacentEffectiveTravelDay(date, 1, closures)
   }
 }
 
@@ -95,15 +95,13 @@ export function getReservationAvailability(
   reference: Date, closures: readonly TransportClosure[] = [],
 ): ReservationAvailability {
   const today = getTransportDate(reference)
-  const nextDate = nextRegularTravelDay(today)
-  const candidate = isRegularTravelDay(today) && reference < getReservationWindow(today).closesAt
-    ? today : nextDate
-  const window = getReservationWindow(candidate)
-  if (hasKnownWindow(candidate, closures) && isReservationWindowOpen(window, reference)) {
+  const candidate = isRegularTravelDay(today) && !findTransportClosure(today, closures)
+    && reference < getReservationClosingTime(today)
+    ? today : adjacentEffectiveTravelDay(today, 1, closures)
+  const window = getReservationWindow(candidate, closures)
+  if (isReservationWindowOpen(window, reference)) {
     return { status: 'open', window }
   }
 
-  const closure = findTransportClosure(today, closures) ?? findTransportClosure(candidate, closures)
-  const nextWindow = getNextReservationOpening(reference, closures)
-  return closure ? { status: 'no-service', closure, nextWindow } : { status: 'waiting', nextWindow }
+  return { status: 'waiting', nextWindow: getNextReservationOpening(reference, closures) }
 }

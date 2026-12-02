@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { AvisosApiError, type AvisosClient, type AvisoAdministrativoResponse, type AvisoAlunoResponse } from '@maragobus/shared'
+import { createAvisosClient, type AvisosClient, type AvisoAdministrativoResponse, type AvisoAlunoResponse } from '@maragobus/shared'
 import AnnouncementsPage from '../src/pages/AnnouncementsPage.vue'
 import { avisosServiceKey } from '../src/stores/announcements'
 
@@ -143,14 +143,14 @@ describe('Avisos administrativos no Admin', () => {
     expect(wrapper.text()).not.toContain('Ajuste de horÃ¡rio na rota central')
   })
 
-  it('exibe mensagem de erro da API quando o carregamento falha', async () => {
-    const client = createMockClient({
-      listarParaAdministracao: vi.fn(async () => {
-        throw new AvisosApiError(503, 'ServiÃ§o indisponÃ­vel', 'Banco de avisos temporariamente indisponÃ­vel.')
-      }),
+  it('exibe mensagem segura quando o carregamento falha', async () => {
+    const detail = 'SQLException: falha ao consultar o banco de avisos.'
+    const client = createAvisosClient({
+      fetchFn: vi.fn(async () => Response.json({ detail }, { status: 503 })),
     })
     const wrapper = mountPage(client)
     await flushPromises()
-    expect(wrapper.text()).toContain('Banco de avisos temporariamente indisponÃ­vel.')
+    expect(wrapper.text()).toContain('O serviço está indisponível.')
+    expect(wrapper.text()).not.toContain(detail)
   })
 })

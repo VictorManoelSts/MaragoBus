@@ -66,7 +66,9 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockStatic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -530,11 +532,17 @@ class SolicitacaoCadastroIntegrationTest {
         String aprovarId = JsonPath.read(fila, "$.content[0].id");
         String rejeitarId = JsonPath.read(fila, "$.content[1].id");
 
-        mvc.perform(post(ROTA + "/{id}/aprovar", aprovarId).header("Authorization", token)
-                        .contentType(MediaType.APPLICATION_JSON).content("""
-                                {"motivo":"Dados conferidos"}
-                                """))
-                .andExpect(status().isOk());
+        UUID usuarioId = UUID.fromString("deadbeef-abcd-4abc-8abc-a12345678901");
+        try (var uuids = mockStatic(UUID.class, CALLS_REAL_METHODS)) {
+            uuids.when(UUID::randomUUID).thenReturn(usuarioId);
+            mvc.perform(post(ROTA + "/{id}/aprovar", aprovarId).header("Authorization", token)
+                            .contentType(MediaType.APPLICATION_JSON).content("""
+                                    {"motivo":"Dados conferidos"}
+                                    """))
+                    .andExpect(result -> assertEquals(200, result.getResponse().getStatus(),
+                            () -> String.valueOf(result.getResolvedException())))
+                    .andExpect(jsonPath("$.usuarioCriadoId").value(usuarioId.toString()));
+        }
         mvc.perform(post(ROTA + "/{id}/rejeitar", rejeitarId).header("Authorization", token)
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"motivo":"Documentacao divergente"}

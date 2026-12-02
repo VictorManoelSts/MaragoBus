@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { ApiSessionError } from '@maragobus/shared/auth/api-session'
+import { httpErrorMessage, readApiJson } from '@maragobus/shared'
 import { mockAuthAvailable } from '@maragobus/shared/auth/service'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 
@@ -27,6 +27,7 @@ interface ReservationConfirmation {
 
 export interface StudentReservation extends ReservationConfirmation {
   id: string
+  pontoEmbarqueId: string
   pontoEmbarqueNome: string | null
   faculdadeNome: string | null
   cursoNome: string | null
@@ -44,16 +45,6 @@ interface ReservationPage {
 }
 
 type Resource = 'profile' | 'panel' | 'history'
-
-function asReservationError(status: number, detail?: string) {
-  switch (status) {
-    case 401: return 'Sessão expirada. Entre novamente.'
-    case 403: return 'Você não tem permissão para realizar esta operação.'
-    case 409: return detail || 'A operação não está disponível para esta reserva.'
-    case 0: return 'Não foi possível estabelecer conexão com a API. Tente novamente.'
-    default: return 'Não foi possível concluir a operação de reservas. Tente novamente.'
-  }
-}
 
 export const useStudentApiReservations = defineStore('student-api-reservations', () => {
   const session = useSessionStore()
@@ -86,18 +77,7 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
   }, { flush: 'sync' })
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await session.request(path, init)
-    if (response.ok) return response.json() as Promise<T>
-    const problem = await response.json().catch(() => null)
-    throw new ApiSessionError(response.status, asReservationError(response.status,
-      typeof problem?.detail === 'string' ? problem.detail : undefined))
-  }
-
-  function errorMessage(error: unknown) {
-    if (error instanceof ApiSessionError) {
-      return error.status === 409 ? error.message : asReservationError(error.status)
-    }
-    return asReservationError(error instanceof SyntaxError ? 502 : 0)
+    return readApiJson<T>(await session.request(path, init))
   }
 
   async function read<T>(resource: Resource, path: string, apply: (data: T) => void) {
@@ -110,7 +90,7 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
       const data = await request<T>(path)
       if (reads.get(resource) === key) apply(data)
     } catch (error) {
-      if (reads.get(resource) === key) errors[resource] = errorMessage(error)
+      if (reads.get(resource) === key) errors[resource] = httpErrorMessage(error)
     } finally {
       if (reads.get(resource) === key) loading[resource] = false
     }
@@ -133,7 +113,7 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
     else await loadHistory(page.value.number)
   }
 
-  async function mutate(kind: 'create' | 'cancel', path: string, init: RequestInit) {
+  async function mutate(kind: 'create' | 'cancel', path: string, init: RequestInit, requestedPoint?: string) {
     if (!owner.value || action.value) return false
     const current = generation
     action.value = kind
@@ -147,9 +127,14 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
         if (panel.value.proximaReserva?.dataUtilizacao === saved.dataUtilizacao) panel.value.proximaReserva = null
       }
       await Promise.all([loadPanel(), loadHistory(kind === 'create' ? 0 : page.value.number)])
-      return current === generation
+      if (current !== generation) return false
+      if (requestedPoint && saved.statusReserva === 'CONFIRMADA' && saved.pontoEmbarqueId !== requestedPoint) {
+        actionError.value = 'A reserva está confirmada com outro ponto. Para escolher outro ponto, use a alteração de ponto da reserva.'
+        return false
+      }
+      return true
     } catch (error) {
-      if (current === generation) actionError.value = errorMessage(error)
+      if (current === generation) actionError.value = httpErrorMessage(error)
       return false
     } finally {
       if (current === generation) action.value = null
@@ -166,7 +151,7 @@ export const useStudentApiReservations = defineStore('student-api-reservations',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pontoEmbarqueId }),
-    })
+    }, pontoEmbarqueId)
   }
 
   function cancel(id: string) {

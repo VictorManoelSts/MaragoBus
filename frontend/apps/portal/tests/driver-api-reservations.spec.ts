@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { ApiSessionError } from '@maragobus/shared/auth/api-session'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 import { useDriverApiReservations } from '../src/stores/driver-api-reservations'
 
@@ -61,7 +62,7 @@ it('substitui a lista na nova consulta e não conserva a reserva que foi cancela
 
 it.each([[401, 'Sessão'], [403, 'permissão'], [0, 'conexão']])('trata erro %s sem dados simulados', async (status, message) => {
   const { store, request } = setup()
-  if (status === 0) request.mockRejectedValueOnce(new TypeError('network'))
+  if (status === 0) request.mockRejectedValueOnce(new ApiSessionError(0, 'Falha de conexão com a API.'))
   else request.mockResolvedValueOnce(new Response(null, { status }))
   await store.loadPassengers(date)
   expect(store.errors.passengers).toContain(message)

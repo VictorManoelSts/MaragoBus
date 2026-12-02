@@ -131,11 +131,13 @@ it('alterna a janela, a interrupção, o comprovante e o cancelamento pelas regr
   if (confirmed.status !== 'confirmed') throw new Error('Reserva de demonstração não criada')
   expect(store.getReceiptReservation(confirmed.reservation.id, demo.now())).toBeDefined()
   expect(store.cancel(confirmed.reservation.id)).toBe('cancelled')
-  expect(store.confirm(request).status).toBe('duplicate')
+  expect(store.confirm(request).status).toBe('confirmed')
   expect(store.getReceiptReservation(confirmed.reservation.id, demo.now())).toBeUndefined()
 
   await router.push('/demo-aluno?cenario=sem-transporte')
-  expect(getReservationAvailability(demo.now(), demo.scenario!.closures).status).toBe('no-service')
+  expect(getReservationAvailability(demo.now(), demo.scenario!.closures)).toMatchObject({
+    status: 'open', window: { travelDate: '2026-11-17' },
+  })
   expect(store.confirm(request).status).toBe('unavailable')
 
   await router.push('/demo-aluno?cenario=prazo-encerrado')

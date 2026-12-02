@@ -54,6 +54,7 @@ describe('Reservas na página inicial', () => {
     expect(wrapper.text()).toContain('Acompanhe e gerencie suas reservas de transporte.')
     expect(wrapper.find('nav').exists()).toBe(false)
     expect(wrapper.find(current).exists()).toBe(false)
+    expect(wrapper.text()).toContain('Sem reserva para hoje.')
     expect(wrapper.text()).not.toContain('Resumo da seleção')
     const form = wrapper.get('form')
     expect(form.text()).toContain('Reservas abertas')
@@ -82,7 +83,7 @@ describe('Reservas na página inicial', () => {
     expect(useReservationsStore().studentReservations).toHaveLength(0)
   })
 
-  it('mostra interrupção, data, motivo e próxima abertura sem oferecer confirmação', async () => {
+  it('mostra a interrupção de hoje e oferece apenas a próxima viagem efetiva', async () => {
     const { wrapper } = await page({ closures: [
       { date: '2026-11-16', reason: 'Manutenção', description: 'Revisão do veículo' },
     ] })
@@ -90,8 +91,7 @@ describe('Reservas na página inicial', () => {
     expect(wrapper.text()).toContain('Não haverá transporte em 16/11/2026.')
     expect(wrapper.text()).toContain('Manutenção')
     expect(wrapper.text()).toContain('Revisão do veículo')
-    expect(wrapper.text()).toContain('Próxima abertura')
-    expect(wrapper.find('form, button').exists()).toBe(false)
+    expect(wrapper.get('form time').attributes('datetime')).toBe('2026-11-17')
   })
 
   it.each([
@@ -275,13 +275,18 @@ describe('Reservas na página inicial', () => {
     await nextTick()
     expect(wrapper.find(upcoming).exists()).toBe(false)
     expect(wrapper.get(cancelled).text()).toContain('Cancelada')
-    expect(wrapper.find('form, button').exists()).toBe(false)
+    expect(wrapper.find('form').exists()).toBe(true)
     clock('2026-11-17T03:00:00Z')
     document.dispatchEvent(new Event('visibilitychange'))
     await nextTick()
     expect(wrapper.find(cancelled).exists()).toBe(false)
     expect(wrapper.get(current).text()).toContain('Cancelada')
-    expect(wrapper.find('form, button').exists()).toBe(false)
+    await wrapper.get('select').setValue('demo-north')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.get(current).text()).toContain('Confirmada')
+    expect(wrapper.get(current).text()).not.toContain('Cancelada')
+    expect(wrapper.get(current).get('a[href="/comprovante"]').text()).toBe('Ver comprovante')
+    expect(useReservationsStore().studentReservations).toHaveLength(2)
   })
 
   it('limpa reserva, confirmação e seleção ao trocar de aluno', async () => {

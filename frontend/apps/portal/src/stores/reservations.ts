@@ -28,6 +28,15 @@ interface ConfirmationRequest {
   closures: readonly TransportClosure[]
 }
 
+function newReservationId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+
 export const useReservationsStore = defineStore('reservations', () => {
   const session = useSessionStore()
   const reservations = ref<SimulatedReservation[]>([])
@@ -59,15 +68,18 @@ export const useReservationsStore = defineStore('reservations', () => {
     const owner = studentId.value
     return owner ? studentRecords.value.filter(item => item.studentId === owner) : []
   })
-  let fallbackId = 0
-
   function findReservation(travelDate: TravelDate) {
-    return studentReservations.value.find(item => item.travelDate === travelDate)
+    const records = studentReservations.value
+    const confirmed = findConfirmed(travelDate)
+    if (confirmed) return confirmed
+    for (let index = records.length - 1; index >= 0; index--) {
+      const record = records[index]
+      if (record?.travelDate === travelDate && record.status === 'cancelled') return record
+    }
   }
 
   function findConfirmed(travelDate: TravelDate) {
-    const reservation = findReservation(travelDate)
-    return reservation?.status === 'confirmed' ? reservation : undefined
+    return studentReservations.value.find(item => item.travelDate === travelDate && item.status === 'confirmed')
   }
 
   function listDriverReservations(travelDate: TravelDate) {
@@ -123,7 +135,12 @@ export const useReservationsStore = defineStore('reservations', () => {
     if (availability.status !== 'open' || availability.window.travelDate !== date) {
       return { status: 'unavailable' } as const
     }
-    if (findReservation(date)) return { status: 'duplicate' } as const
+    const existing = findConfirmed(date)
+    if (existing) {
+      return existing.boardingPointId === request.boardingPointId
+        ? { status: 'existing', reservation: existing } as const
+        : { status: 'point-conflict', message: 'Já existe uma reserva confirmada para esta data. Para escolher outro ponto, use a alteração de ponto da reserva.' } as const
+    }
     const college = request.context.college?.trim()
     if (!college) return { status: 'college-required' } as const
     const point = request.context.boardingPoints.find(item => item.id === request.boardingPointId)
@@ -135,12 +152,13 @@ export const useReservationsStore = defineStore('reservations', () => {
   function confirm(request: ConfirmationRequest) {
     const now = studentDemo.now()
     const result = validateConfirmation(request, getReservationAvailability(now, studentDemo.scenario?.closures ?? request.closures), now)
+    if (result.status === 'existing') return { status: 'confirmed', reservation: result.reservation } as const
     if (result.status !== 'ready') return result
 
     confirming.value = true
     try {
       const reservation: SimulatedReservation = {
-        id: globalThis.crypto?.randomUUID?.() ?? `demo-reservation-${++fallbackId}`,
+        id: newReservationId(),
         studentId: result.owner,
         studentName: session.user?.name.trim() || undefined,
         travelDate: result.date,

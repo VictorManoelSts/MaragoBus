@@ -21,6 +21,14 @@ public interface CursoOfertadoRepository extends JpaRepository<CursoOfertado, UU
             """)
     Page<CursoOfertado> listar(Pageable pagina, boolean somenteAtivos, UUID faculdadeId);
 
+    @EntityGraph(attributePaths = {"curso", "faculdade"})
+    @Query("""
+            select oferta from CursoOfertado oferta
+            where oferta.ativo = true and oferta.curso.ativo = true and oferta.faculdade.ativo = true
+              and oferta.faculdade.id = coalesce(:faculdadeId, oferta.faculdade.id)
+            """)
+    Page<CursoOfertado> listarElegiveis(Pageable pagina, UUID faculdadeId);
+
     List<CursoOfertado> findAllByAtivoTrue();
 
     List<CursoOfertado> findByFaculdadeIdAndAtivoTrue(UUID faculdadeId);

@@ -58,9 +58,9 @@ describe('Disponibilidade semanal das reservas', () => {
     const closures: TransportClosure[] = [{ date: '2026-12-31' }]
     const reference = new Date('2027-01-01T02:59:59Z')
     const result = getReservationAvailability(reference, closures)
-    expect(result).toMatchObject({ status: 'no-service', closure: closures[0] })
+    expect(result).toMatchObject({ status: 'open', window: { travelDate: '2027-01-01' } })
     expect(getReservationAvailability(new Date('2027-01-01T11:59:59+09:00'), closures)).toEqual(result)
-    expect(getReservationAvailability(new Date('2027-01-01T03:00:00Z'), closures).status).toBe('waiting')
+    expect(getReservationAvailability(new Date('2027-01-01T03:00:00Z'), closures)).toEqual(result)
   })
 })
 
@@ -75,30 +75,49 @@ describe('Interrupções no transporte', () => {
     })
     for (const instant of ['2026-11-17T20:00:00Z', '2026-11-18T13:00:00Z']) {
       expect(getReservationAvailability(new Date(instant), closures)).toMatchObject({
-        status: 'no-service', closure,
+        status: 'open', window: { travelDate: '2026-11-19' },
       })
     }
   })
 
-  it('deixa indefinida a janela cuja abertura seria durante a interrupção', () => {
-    const nextWindow = getReservationWindow('2026-11-20')
-    expect(findTransportClosure('2026-11-19', closures)).toBeUndefined()
-    expect(getNextReservationOpening(new Date('2026-11-18T20:00:00Z'), closures)).toEqual(nextWindow)
-    expect(getReservationAvailability(new Date('2026-11-19T13:00:00Z'), closures)).toEqual({
-      status: 'waiting', nextWindow,
-    })
-    expect(getReservationAvailability(nextWindow.opensAt, closures)).toEqual({ status: 'open', window: nextWindow })
+  it('abre às 17h do dia efetivo anterior e fecha às 11h do destino após feriado', () => {
+    const window = getReservationWindow('2026-11-19', closures)
+    const beforeOpening = new Date('2026-11-17T19:59:59.999Z')
+    expect(getNextReservationOpening(beforeOpening, closures)).toEqual(window)
+    expect(window.opensAt.toISOString()).toBe('2026-11-17T20:00:00.000Z')
+    expect(window.closesAt.toISOString()).toBe('2026-11-19T14:00:00.000Z')
+    expect(getReservationAvailability(beforeOpening, closures)).toEqual({ status: 'waiting', nextWindow: window })
+    expect(getReservationAvailability(window.opensAt, closures)).toEqual({ status: 'open', window })
+    expect(getReservationAvailability(window.closesAt, closures).status).toBe('waiting')
   })
 
-  it('reconhece duas datas consecutivas e pula as janelas afetadas', () => {
+  it('pula duas datas consecutivas sem operação', () => {
     const second: TransportClosure = { date: '2026-11-19', reason: 'Recesso' }
     const consecutive = [...closures, second]
     expect(getReservationAvailability(new Date('2026-11-18T13:00:00Z'), consecutive)).toMatchObject({
-      status: 'no-service', closure, nextWindow: { travelDate: '2026-11-23' },
+      status: 'open', window: { travelDate: '2026-11-20', opensAt: new Date('2026-11-17T20:00Z') },
     })
     expect(getReservationAvailability(new Date('2026-11-19T13:00:00Z'), consecutive)).toMatchObject({
-      status: 'no-service', closure: second, nextWindow: { travelDate: '2026-11-23' },
+      status: 'open', window: { travelDate: '2026-11-20' },
     })
+  })
+
+  it('recalcula a abertura de segunda quando sexta é bloqueada ou reativada', () => {
+    const friday = [{ date: '2026-11-20' }]
+    const monday = '2026-11-23'
+    const reference = new Date('2026-11-20T19:59:59.999Z')
+    expect(getReservationAvailability(reference, friday)).toMatchObject({
+      status: 'open', window: { travelDate: monday, opensAt: new Date('2026-11-19T20:00:00Z') },
+    })
+    expect(getReservationAvailability(reference)).toMatchObject({
+      status: 'waiting', nextWindow: { travelDate: monday, opensAt: new Date('2026-11-20T20:00:00Z') },
+    })
+    expect(getReservationAvailability(new Date('2026-11-20T20:00:00Z'))).toMatchObject({
+      status: 'open', window: { travelDate: monday },
+    })
+    const closing = new Date('2026-11-23T14:00:00Z')
+    expect(getReservationAvailability(closing, friday).status).toBe('waiting')
+    expect(getReservationAvailability(closing).status).toBe('waiting')
   })
 
   it('preserva a janela de segunda quando a interrupção é apenas no sábado', () => {

@@ -3,18 +3,13 @@ import type {
   AvisoAlunoResponse,
   CriacaoAvisoAdministrativoRequest,
   PagedResponse,
-  ProblemDetailsError,
 } from '../types/announcements'
+import { connectionError, HttpError, readApiJson } from './http-error'
 
-export class AvisosApiError extends Error {
-  readonly status: number
-  readonly detail?: string
-
-  constructor(status: number, message: string, detail?: string) {
-    super(message)
+export class AvisosApiError extends HttpError {
+  constructor(status: number, message: string, metadata?: ConstructorParameters<typeof HttpError>[2] | string) {
+    super(status, message, typeof metadata === 'string' ? { detail: metadata, apiMessage: metadata } : metadata)
     this.name = 'AvisosApiError'
-    this.status = status
-    this.detail = detail
   }
 }
 
@@ -60,20 +55,11 @@ export function createAvisosClient(options: AvisosHttpClientOptions = {}) {
       ...init,
       headers,
       credentials: init.credentials ?? 'include',
+    }).catch((error: unknown) => {
+      if (error instanceof HttpError) throw error
+      throw connectionError()
     })
-
-    if (!response.ok) {
-      let problem: ProblemDetailsError | undefined
-      try {
-        problem = (await response.json()) as ProblemDetailsError
-      } catch {
-        problem = undefined
-      }
-      const message = problem?.detail || problem?.title || `Erro HTTP ${response.status} ao acessar ${path}.`
-      throw new AvisosApiError(response.status, message, problem?.detail)
-    }
-
-    return (await response.json()) as T
+    return readApiJson<T>(response, AvisosApiError)
   }
 
   return {

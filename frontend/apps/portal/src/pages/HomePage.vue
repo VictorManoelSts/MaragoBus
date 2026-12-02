@@ -12,7 +12,7 @@ import { useStudentProfileStore } from '../stores/student-profile'
 import type { TransportClosure } from '../types/reservation-availability'
 import type { ReservationFormContext } from '../types/reservation-form'
 import { formatCivilDate, formatTransportDateTime } from '../utils/format-transport-date'
-import { getReservationAvailability, getTransportDate, transportTimeZone } from '../utils/reservation-availability'
+import { findTransportClosure, getReservationAvailability, getTransportDate, transportTimeZone } from '../utils/reservation-availability'
 import { getReceiptAvailability } from '../utils/reservation-receipt'
 
 const props = withDefaults(defineProps<{
@@ -37,9 +37,9 @@ const closures = computed(() => demo.scenario?.closures ?? props.closures)
 const availability = computed(() => getReservationAvailability(reference.value, closures.value))
 const openWindow = computed(() => availability.value.status === 'open' ? availability.value.window : null)
 const nextWindow = computed(() => availability.value.status === 'open' ? null : availability.value.nextWindow)
-const closure = computed(() => availability.value.status === 'no-service' ? availability.value.closure : null)
+const closure = computed(() => findTransportClosure(today.value, closures.value))
 const targetDate = computed(() => openWindow.value?.travelDate ?? nextWindow.value?.travelDate)
-const targetReservation = computed(() => openWindow.value && reservations.findReservation(openWindow.value.travelDate))
+const targetReservation = computed(() => targetDate.value && reservations.findReservation(targetDate.value))
 const futureCancellation = computed(() => targetReservation.value && targetReservation.value.travelDate > today.value
   && targetReservation.value.status === 'cancelled' ? targetReservation.value : null)
 
@@ -53,6 +53,7 @@ const selectedPointId = computed({
   set: pointId => { pointOverride.value = pointId },
 })
 const availabilityChanged = ref(false)
+const confirmationError = ref('')
 const lastConfirmedId = ref<string>()
 const currentTitle = ref<HTMLHeadingElement>()
 const upcomingTitle = ref<HTMLHeadingElement>()
@@ -61,18 +62,21 @@ const reservationForm = ref<HTMLFormElement>()
 const availabilityNotice = ref<HTMLElement>()
 const closedNotice = ref<HTMLElement>()
 const suspensionNotice = ref<HTMLElement>()
-const closedTitle = computed(() => closure.value ? 'Transporte interrompido' : 'Reservas fechadas')
 
 function focusAvailability() {
   const target = availabilityNotice.value ?? suspensionNotice.value ?? closedNotice.value ?? pageTitle.value
   target?.focus()
 }
 
-watch(targetDate, () => { pointOverride.value = null }, { flush: 'sync' })
+watch(targetDate, () => {
+  pointOverride.value = null
+  confirmationError.value = ''
+}, { flush: 'sync' })
 watch(() => reservations.studentId, () => {
   pointOverride.value = null
   lastConfirmedId.value = undefined
   availabilityChanged.value = false
+  confirmationError.value = ''
 }, { flush: 'sync' })
 
 const confirmationRequest = computed(() => ({
@@ -107,6 +111,7 @@ async function confirmReservation() {
   // A store revalida a data que o aluno revisou, inclusive na virada do horário.
   const result = reservations.confirm(confirmationRequest.value)
   availabilityChanged.value = result.status === 'unavailable'
+  confirmationError.value = result.status === 'point-conflict' ? result.message : ''
   refresh()
   if (result.status === 'confirmed') {
     lastConfirmedId.value = result.reservation.id
@@ -143,6 +148,12 @@ const transportHourFormat = new Intl.DateTimeFormat('pt-BR', {
       </BaseAlert>
     </div>
 
+    <BaseAlert v-if="closure" variant="warning" title="Transporte interrompido">
+      <p>Não haverá transporte em <time :datetime="closure.date">{{ formatCivilDate(closure.date) }}</time>.</p>
+      <p v-if="closure.reason">{{ closure.reason }}</p>
+      <p v-if="closure.description">{{ closure.description }}</p>
+    </BaseAlert>
+
     <section v-if="summary.currentReservation" aria-labelledby="current-reservation-title">
       <BaseCard>
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -174,6 +185,7 @@ const transportHourFormat = new Intl.DateTimeFormat('pt-BR', {
         </div>
       </BaseCard>
     </section>
+    <BaseAlert v-else variant="info">Sem reserva para hoje.</BaseAlert>
 
     <section v-if="summary.futureReservation" aria-labelledby="next-reservation-title">
       <BaseCard>
@@ -208,6 +220,7 @@ const transportHourFormat = new Intl.DateTimeFormat('pt-BR', {
         <p id="reservation-availability-notice">A disponibilidade mudou. Confira a data da viagem antes de tentar confirmar novamente.</p>
       </BaseAlert>
     </div>
+    <BaseAlert v-if="confirmationError" variant="warning">{{ confirmationError }}</BaseAlert>
 
     <section v-if="showForm && openWindow">
       <BaseCard>
@@ -237,13 +250,8 @@ const transportHourFormat = new Intl.DateTimeFormat('pt-BR', {
         </form>
       </BaseCard>
     </section>
-    <div v-else-if="!suspension && !openWindow" ref="closedNotice" tabindex="-1" role="group" :aria-label="closedTitle">
-      <BaseAlert variant="warning" :title="closedTitle">
-        <template v-if="closure">
-          <p>Não haverá transporte em <time :datetime="closure.date">{{ formatCivilDate(closure.date) }}</time>.</p>
-          <p v-if="closure.reason">{{ closure.reason }}</p>
-          <p v-if="closure.description">{{ closure.description }}</p>
-        </template>
+    <div v-else-if="!suspension && !openWindow" ref="closedNotice" tabindex="-1" role="group" aria-label="Reservas fechadas">
+      <BaseAlert variant="warning" title="Reservas fechadas">
         <template v-if="nextWindow">
           <p>Próxima abertura em <time :datetime="nextWindow.opensAt.toISOString()">{{ formatTransportDateTime(nextWindow.opensAt) }}</time> (horário de Alagoas).</p>
           <p>Viagem em <time :datetime="nextWindow.travelDate">{{ formatCivilDate(nextWindow.travelDate) }}</time>.</p>

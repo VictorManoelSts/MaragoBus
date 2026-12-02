@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { hashSvgContent } from '../../../scripts/verify-branding.mjs'
 
 const hashes: Record<string, string> = JSON.parse(
   readFileSync(resolve('scripts/branding-sha256.json'), 'utf8'),
@@ -10,8 +11,26 @@ const hashes: Record<string, string> = JSON.parse(
 describe('Integridade da identidade visual oficial', () => {
   it.each(Object.entries(hashes))('preserva os bytes de %s', (filename, expected) => {
     const rawBytes = readFileSync(resolve('packages/shared/src/assets/branding', filename))
-    const normalizedBytes = Buffer.from(rawBytes.toString('binary').replaceAll('\r\n', '\n'), 'binary')
-    expect(createHash('sha256').update(normalizedBytes).digest('hex')).toBe(expected)
+    expect(hashSvgContent(rawBytes)).toBe(expected)
+  })
+})
+
+describe('Normalização de quebras de linha na verificação', () => {
+  const original = Buffer.from('<svg>\n  <path d="M0 0"/>\n</svg>\n', 'utf8')
+  const expectedHash = createHash('sha256').update(original).digest('hex')
+
+  it('aceita conteúdo SVG com LF', () => {
+    expect(hashSvgContent(original)).toBe(expectedHash)
+  })
+
+  it('aceita conteúdo SVG equivalente com CRLF', () => {
+    const crlf = Buffer.from(original.toString('utf8').replace(/\n/g, '\r\n'), 'utf8')
+    expect(hashSvgContent(crlf)).toBe(expectedHash)
+  })
+
+  it('detecta conteúdo SVG efetivamente modificado', () => {
+    const modified = Buffer.from(original.toString('utf8').replace('M0 0', 'M1 0').replaceAll('\n', '\r\n'))
+    expect(hashSvgContent(modified)).not.toBe(expectedHash)
   })
 })
 

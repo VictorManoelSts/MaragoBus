@@ -18,4 +18,6 @@ public interface PontoEmbarqueRepository extends JpaRepository<PontoEmbarque, UU
     List<PontoEmbarque> findByAtivoTrue();
 
     Page<PontoEmbarque> findByAtivoTrue(Pageable pagina);
+
+    Page<PontoEmbarque> findByAtivoTrueAndNomeContainingIgnoreCase(String nome, Pageable pagina);
 }

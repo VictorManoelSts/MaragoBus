@@ -5,7 +5,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory } from 'vue-router'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 import { selectStudentDemo } from '@maragobus/shared/auth/student-demo'
+import type { AvisoAlunoResponse, AvisosClient } from '@maragobus/shared'
 import App from '../src/App.vue'
+import { portalAvisosServiceKey } from '../src/services/avisos'
 import { getMockReservationForm } from '../src/mocks/reservation-form'
 import { createPortalRouter } from '../src/router'
 import { useReservationsStore } from '../src/stores/reservations'
@@ -15,6 +17,185 @@ import { setMockSession } from '../../../packages/shared/tests/auth-fixture'
 const bellSelector = 'header button[aria-label="Notificações"]'
 const panelSelector = '[role="dialog"]'
 const closeSelector = 'button[aria-label="Fechar notificações"]'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((success, failure) => {
+    resolve = success
+    reject = failure
+  })
+  return { promise, resolve, reject }
+}
+
+function apiNotice(id: string, titulo = id, lido = false): AvisoAlunoResponse {
+  return {
+    id, titulo, lido, conteudo: titulo, escopo: 'GERAL',
+    faculdadeDestinoId: null, faculdadeDestinoNome: null,
+    dataHoraPublicacao: '2026-11-28T16:00:00-03:00',
+    dataHoraLeitura: lido ? '2026-11-28T17:00:00-03:00' : null,
+  }
+}
+
+function noticePage(...content: AvisoAlunoResponse[]): Awaited<ReturnType<AvisosClient['listarParaAluno']>> {
+  return { content, page: { number: 0, size: 50, totalElements: content.length, totalPages: 1 } }
+}
+
+function notificationSession() {
+  const listarParaAluno = vi.fn<AvisosClient['listarParaAluno']>()
+  const marcarComoLido = vi.fn<AvisosClient['marcarComoLido']>()
+  const service: AvisosClient = {
+    listarParaAluno, marcarComoLido, publicar: vi.fn(), listarParaAdministracao: vi.fn(), arquivar: vi.fn(),
+  }
+  mount({ setup: () => {
+    useStudentNotificationsStore()
+    return () => null
+  } }, { global: { provide: { [portalAvisosServiceKey as symbol]: service } } })
+  const session = useSessionStore()
+  const switchTo = (id: string) => { session.user = { id, name: id, role: 'student' } }
+  return { store: useStudentNotificationsStore(), session, switchTo, listarParaAluno, marcarComoLido }
+}
+
+describe('Isolamento das operações de avisos', () => {
+  it('ignora a listagem do aluno anterior enquanto a nova sessão carrega', async () => {
+    const { store, switchTo, listarParaAluno } = notificationSession()
+    const previous = deferred<ReturnType<typeof noticePage>>()
+    const current = deferred<ReturnType<typeof noticePage>>()
+    listarParaAluno.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+    switchTo('aluno-a')
+    await flushPromises()
+    switchTo('aluno-b')
+    await flushPromises()
+
+    previous.resolve(noticePage(apiNotice('privado-a')))
+    await flushPromises()
+    expect(store.notifications).toEqual([])
+    expect(store.loading).toBe(true)
+    expect(store.error).toBeNull()
+
+    current.resolve(noticePage(apiNotice('privado-b')))
+    await flushPromises()
+    expect(store.notifications.map(item => item.id)).toEqual(['privado-b'])
+    expect(store.loading).toBe(false)
+  })
+
+  it.each(['success', 'failure'])('ignora a leitura individual anterior (%s), mesmo para um ID compartilhado', async outcome => {
+    const { store, switchTo, listarParaAluno, marcarComoLido } = notificationSession()
+    listarParaAluno
+      .mockResolvedValueOnce(noticePage(apiNotice('geral', 'Sessão A')))
+      .mockResolvedValueOnce(noticePage(apiNotice('geral', 'Sessão B', outcome === 'failure')))
+    const previous = deferred<AvisoAlunoResponse>()
+    marcarComoLido.mockReturnValueOnce(previous.promise)
+    switchTo('aluno-a')
+    await flushPromises()
+    const marking = store.markAsRead('geral')
+    switchTo('aluno-b')
+    expect(store.notifications).toEqual([])
+    await flushPromises()
+
+    if (outcome === 'success') previous.resolve(apiNotice('geral', 'Sessão A', true))
+    else previous.reject(new Error('Falha da sessão A'))
+    await marking
+    expect(store.notifications).toMatchObject([{ title: 'Sessão B', read: outcome === 'failure' }])
+    expect(store.error).toBeNull()
+  })
+
+  it.each(['success', 'failure'])('ignora a conclusão do lote anterior (%s) após trocar de aluno', async outcome => {
+    const { store, switchTo, listarParaAluno, marcarComoLido } = notificationSession()
+    listarParaAluno
+      .mockResolvedValueOnce(noticePage(apiNotice('privado-a'), apiNotice('geral', 'Sessão A')))
+      .mockResolvedValueOnce(noticePage(apiNotice('geral', 'Sessão B')))
+    const previous = deferred<AvisoAlunoResponse>()
+    marcarComoLido.mockResolvedValueOnce(apiNotice('privado-a', 'Sessão A', true))
+      .mockReturnValueOnce(previous.promise)
+    switchTo('aluno-a')
+    await flushPromises()
+    const marking = store.markAllAsRead()
+    switchTo('aluno-b')
+    await flushPromises()
+
+    if (outcome === 'success') previous.resolve(apiNotice('geral', 'Sessão A', true))
+    else previous.reject(new Error('Falha da sessão A'))
+    await marking
+    expect(store.notifications).toMatchObject([{ id: 'geral', title: 'Sessão B', read: false }])
+    expect(store.error).toBeNull()
+  })
+
+  it.each(['success', 'failure'])('ignora listagem anterior (%s) que termina depois da mais recente', async outcome => {
+    const { store, switchTo, listarParaAluno } = notificationSession()
+    const previous = deferred<ReturnType<typeof noticePage>>()
+    listarParaAluno.mockReturnValueOnce(previous.promise).mockResolvedValueOnce(noticePage(apiNotice('atual')))
+    switchTo('aluno-a')
+    await flushPromises()
+    await store.refresh()
+
+    if (outcome === 'success') previous.resolve(noticePage(apiNotice('antigo')))
+    else previous.reject(new Error('Falha da listagem anterior'))
+    await flushPromises()
+    expect(store.notifications.map(item => item.id)).toEqual(['atual'])
+    expect(store.loading).toBe(false)
+    expect(store.error).toBeNull()
+  })
+
+  it('preserva o sucesso do lote quando outro aviso falha', async () => {
+    const { store, switchTo, listarParaAluno, marcarComoLido } = notificationSession()
+    listarParaAluno.mockResolvedValueOnce(noticePage(apiNotice('sucesso'), apiNotice('falha')))
+    const pending = deferred<AvisoAlunoResponse>()
+    marcarComoLido.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error('Falha parcial'))
+    switchTo('aluno-a')
+    await flushPromises()
+    const marking = store.markAllAsRead()
+    await flushPromises()
+    pending.resolve(apiNotice('sucesso', 'sucesso', true))
+    await marking
+
+    expect(store.notifications).toMatchObject([{ id: 'sucesso', read: true }, { id: 'falha', read: false }])
+    expect(store.unreadCount).toBe(1)
+    expect(store.error).toBe('Não foi possível marcar todos os avisos como lidos.')
+  })
+
+  it('preserva a leitura confirmada quando uma listagem iniciada antes da confirmação termina depois', async () => {
+    const { store, switchTo, listarParaAluno, marcarComoLido } = notificationSession()
+    const listing = deferred<ReturnType<typeof noticePage>>()
+    listarParaAluno.mockResolvedValueOnce(noticePage(apiNotice('geral'))).mockReturnValueOnce(listing.promise)
+    marcarComoLido.mockResolvedValueOnce(apiNotice('geral', 'geral', true))
+    switchTo('aluno-a')
+    await flushPromises()
+    const refreshing = store.refresh()
+    await store.markAsRead('geral')
+    listing.resolve(noticePage(apiNotice('geral', 'Título atualizado')))
+    await refreshing
+    expect(store.notifications).toMatchObject([{ id: 'geral', title: 'Título atualizado', read: true }])
+  })
+
+  it('limpa a sessão no logout e ignora operações pendentes após entrar novamente com o mesmo aluno', async () => {
+    const { store, session, switchTo, listarParaAluno, marcarComoLido } = notificationSession()
+    const listing = deferred<ReturnType<typeof noticePage>>()
+    const reading = deferred<AvisoAlunoResponse>()
+    listarParaAluno.mockResolvedValueOnce(noticePage(apiNotice('geral', 'Sessão anterior')))
+      .mockReturnValueOnce(listing.promise)
+      .mockResolvedValueOnce(noticePage(apiNotice('geral', 'Nova sessão')))
+    marcarComoLido.mockReturnValueOnce(reading.promise)
+    switchTo('aluno-a')
+    await flushPromises()
+    const refreshing = store.refresh()
+    const marking = store.markAllAsRead()
+
+    const logout = session.logout()
+    expect(store.notifications).toEqual([])
+    expect(store.loading).toBe(false)
+    expect(store.error).toBeNull()
+    switchTo('aluno-a')
+    await logout
+    await flushPromises()
+    listing.resolve(noticePage(apiNotice('aviso-antigo')))
+    reading.reject(new Error('Falha da sessão anterior'))
+    await Promise.all([refreshing, marking])
+
+    expect(store.notifications).toMatchObject([{ id: 'geral', title: 'Nova sessão', read: false }])
+    expect(store.error).toBeNull()
+  })
+})
 
 async function page(path = '/reservas') {
   const router = createPortalRouter(createMemoryHistory())
@@ -352,7 +533,8 @@ describe('Integração de avisos do aluno com a API', () => {
 
     await wrapper.get(bellSelector).trigger('click')
     const panel = wrapper.get(panelSelector)
-    expect(panel.get('[role="alert"]').text()).toContain('Falha de rede ao consultar avisos')
+    expect(panel.get('[role="alert"]').text()).toContain('Não foi possível carregar os avisos.')
+    expect(panel.get('[role="alert"]').text()).not.toContain('Falha de rede ao consultar avisos')
 
     await panel.findAll('button').find(b => b.text().includes('Tentar novamente'))!.trigger('click')
     await flushPromises()

@@ -60,12 +60,31 @@ describe('sessão da API', () => {
   })
 
   it('distingue credenciais inválidas, indisponibilidade e destino externo', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(empty(401)).mockRejectedValueOnce(new TypeError())
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ codigo: 'NAO_AUTENTICADO', correlationId: 'login-id' }, 401))
+      .mockRejectedValueOnce(new TypeError())
     const session = createApiSession('http://localhost:8080', fetcher)
     const credentials = { cpf: '00000000000', password: 'test-only' }
-    await expect(session.login(credentials)).rejects.toMatchObject({ status: 401 })
-    await expect(session.login(credentials)).rejects.toMatchObject({ status: 0 })
+    await expect(session.login(credentials)).rejects.toMatchObject({
+      status: 401, code: 'NAO_AUTENTICADO', correlationId: 'login-id', message: 'CPF ou senha incorretos.',
+    })
+    await expect(session.login(credentials)).rejects.toMatchObject({
+      status: 0, message: 'Não foi possível estabelecer conexão com a API. Tente novamente.',
+    })
     await expect(session.request('/api/../../outside')).rejects.toThrow()
     expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('orienta a espera quando o login é limitado e não reenvia a requisição', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, {
+      status: 429, headers: { 'Retry-After': '45' },
+    }))
+    const session = createApiSession('http://localhost:8080', fetcher)
+
+    await expect(session.login({ cpf: '00000000000', password: 'test-only' })).rejects.toMatchObject({
+      status: 429, retryAfterSeconds: 45, message: 'Muitas solicitações. Tente novamente em 45 segundos.',
+    })
+    expect(session.hasSession()).toBe(false)
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 })

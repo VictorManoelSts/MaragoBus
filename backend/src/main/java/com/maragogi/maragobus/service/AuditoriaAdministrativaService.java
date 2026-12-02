@@ -20,6 +20,8 @@ public class AuditoriaAdministrativaService {
 
     private static final Pattern PADRAO_CPF_FORMATADO = Pattern.compile("\\b\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}\\b");
     private static final Pattern PADRAO_CPF_NUMERICO = Pattern.compile("(?<!\\d)\\d{11}(?!\\d)");
+    private static final Pattern PADRAO_UUID = Pattern.compile(
+            "(?i)\\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\b");
     private static final Pattern PADRAO_HASH_BCRYPT = Pattern.compile("\\$2[aby]\\$\\d{2}\\$[./A-Za-z0-9]{20,}");
     private static final Pattern PADRAO_SEGREDO = Pattern.compile(
             "(?i)(bearer\\s+[a-z0-9._-]+|\"?(senha|password|token|secret)\"?\\s*[:=])");
@@ -112,7 +114,9 @@ public class AuditoriaAdministrativaService {
         if (texto == null || texto.isBlank()) {
             return;
         }
-        if (PADRAO_CPF_FORMATADO.matcher(texto).find() || PADRAO_CPF_NUMERICO.matcher(texto).find()) {
+        // Um UUID pode conter uma sequência de 11 dígitos no último bloco.
+        String textoSemUuids = PADRAO_UUID.matcher(texto).replaceAll(" ");
+        if (PADRAO_CPF_FORMATADO.matcher(texto).find() || PADRAO_CPF_NUMERICO.matcher(textoSemUuids).find()) {
             throw new RegraNegocioException("Auditoria não pode conter CPF completo no campo " + campo + ".");
         }
         if (PADRAO_HASH_BCRYPT.matcher(texto).find() || PADRAO_SEGREDO.matcher(texto).find()) {

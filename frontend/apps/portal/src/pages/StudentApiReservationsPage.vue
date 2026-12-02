@@ -30,7 +30,7 @@ const filters = [
   { value: 'cancelled', label: 'Canceladas' },
 ]
 const records = computed(() => store.history.filter(item => filter.value === 'all'
-  || (filter.value === 'confirmed' ? confirmed(item) : item.statusReserva.startsWith('CANCELADA'))))
+  || (filter.value === 'confirmed' ? confirmed(item) : cancelled(item))))
 const loading = computed(() => {
   if (props.view === 'history') return store.loading.history
   if (props.view === 'profile') return store.loading.profile
@@ -51,6 +51,21 @@ watch(() => [props.view, session.user?.id, today.value] as const, () => {
 
 function confirmed(item: { statusReserva: string }) {
   return item.statusReserva === 'CONFIRMADA'
+}
+
+const cancellationStatuses = new Set([
+  'CANCELADA_PELO_ALUNO', 'CANCELADA_POR_SUSPENSAO', 'CANCELADA_SEM_FUNCIONAMENTO',
+  'CANCELADA_POR_PONTO_INATIVO', 'CANCELADA_POR_DESATIVACAO',
+])
+
+function cancelled(item: { statusReserva: string }) {
+  return cancellationStatuses.has(item.statusReserva)
+}
+
+function badge(item: { statusReserva: string }) {
+  if (confirmed(item)) return { variant: 'success', label: 'Confirmada' } as const
+  if (cancelled(item)) return { variant: 'danger', label: 'Cancelada' } as const
+  return { variant: 'neutral', label: 'Situação indisponível' } as const
 }
 
 function canCancel(item: StudentReservation) {
@@ -94,10 +109,10 @@ async function logout() {
     <BaseAlert v-if="feedback" variant="success">{{ feedback }}</BaseAlert>
 
     <template v-if="!loading && !error && (view === 'home' || view === 'receipt')">
-      <BaseCard v-if="current && confirmed(current)">
+      <BaseCard v-if="current && (view === 'home' || confirmed(current))">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-subtitle">{{ view === 'receipt' ? 'Dados da viagem' : 'Sua reserva atual' }}</h2>
-          <BaseBadge variant="success">Confirmada</BaseBadge>
+          <BaseBadge :variant="badge(current).variant">{{ badge(current).label }}</BaseBadge>
         </div>
         <dl class="mt-3 grid gap-3 text-helper" :class="{ 'sm:grid-cols-3': view === 'home' }">
           <div class="flex items-start gap-2">
@@ -116,21 +131,26 @@ async function logout() {
             <dt class="text-muted">Aluno</dt><dd>{{ session.user.name }}</dd>
           </div>
         </dl>
-        <RouterLink v-if="view === 'home'" :to="{ name: 'receipt' }" class="mb-button mb-button--primary mb-button--sm mt-3">
+        <RouterLink v-if="view === 'home' && confirmed(current)" :to="{ name: 'receipt' }" class="mb-button mb-button--primary mb-button--sm mt-3">
           Ver comprovante
         </RouterLink>
       </BaseCard>
-      <BaseCard v-if="upcoming && confirmed(upcoming) && (view === 'home' || !current)">
+      <BaseAlert v-else-if="view === 'home' && store.panel" variant="info">Nenhuma reserva atual informada pelo servidor.</BaseAlert>
+      <BaseAlert v-else-if="current && cancelled(current)" variant="info">Reserva atual cancelada. Comprovante indisponível.</BaseAlert>
+      <BaseAlert v-else-if="current" variant="info">Situação da reserva atual indisponível.</BaseAlert>
+      <BaseCard v-if="upcoming && (view === 'home' || (!current && confirmed(upcoming)))">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-subtitle">Próxima reserva</h2>
-          <BaseBadge variant="success">Confirmada</BaseBadge>
+          <BaseBadge :variant="badge(upcoming).variant">{{ badge(upcoming).label }}</BaseBadge>
         </div>
         <p class="mt-2 text-helper">
           <time :datetime="upcoming.dataUtilizacao">{{ formatCivilDate(upcoming.dataUtilizacao) }}</time>
         </p>
-        <p class="mt-1 text-helper text-muted">Comprovante disponível no dia da viagem.</p>
+        <p v-if="confirmed(upcoming)" class="mt-1 text-helper text-muted">Comprovante disponível no dia da viagem.</p>
       </BaseCard>
-      <BaseAlert v-if="!current && !upcoming" variant="info">Não há reserva atual ou próxima confirmada.</BaseAlert>
+      <BaseAlert v-if="view === 'receipt' && store.panel && !current && (!upcoming || !confirmed(upcoming))" variant="info">
+        Não há reserva atual ou próxima confirmada.
+      </BaseAlert>
       <BaseCard v-if="view === 'home'">
         <h2 class="text-subtitle">Fazer reserva</h2>
         <p v-if="academic?.pontoEmbarquePadraoId" class="my-2 text-helper">
@@ -158,7 +178,7 @@ async function logout() {
         <BaseCard v-for="item in records" :key="item.id">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-subtitle"><time :datetime="item.dataUtilizacao">{{ formatCivilDate(item.dataUtilizacao) }}</time></h2>
-            <BaseBadge :variant="confirmed(item) ? 'success' : 'danger'">{{ confirmed(item) ? 'Confirmada' : 'Cancelada' }}</BaseBadge>
+            <BaseBadge :variant="badge(item).variant">{{ badge(item).label }}</BaseBadge>
           </div>
           <p v-if="item.faculdadeNome" class="mt-2 text-helper">{{ item.faculdadeNome }}</p>
           <p v-if="item.pontoEmbarqueNome" class="text-helper text-muted">{{ item.pontoEmbarqueNome }}</p>

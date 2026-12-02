@@ -1,6 +1,6 @@
 import { computed, getCurrentInstance, inject, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { AvisosApiError, type AvisoAlunoResponse, type EscopoAviso } from '@maragobus/shared'
+import { httpErrorMessage, type AvisoAlunoResponse, type EscopoAviso } from '@maragobus/shared'
 import { studentDemoSelection } from '@maragobus/shared/auth/student-demo'
 import { useSessionStore } from '@maragobus/shared/auth/session'
 import { getDemonstrationNotices } from '../mocks/student-notifications'
@@ -31,12 +31,6 @@ function mapApiNotice(item: AvisoAlunoResponse): StudentNotificationItem {
   }
 }
 
-function resolveErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof AvisosApiError) return err.detail || err.message || fallback
-  if (err instanceof Error && err.message) return err.message
-  return fallback
-}
-
 export const useStudentNotificationsStore = defineStore('student-notifications', () => {
   const injectedClient = getCurrentInstance() ? inject(portalAvisosServiceKey, undefined) : undefined
   const client = injectedClient ?? createPortalAvisosClient()
@@ -51,6 +45,11 @@ export const useStudentNotificationsStore = defineStore('student-notifications',
   const apiItems = ref<StudentNotificationItem[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
+  const sessionRevision = ref(0)
+  const pendingReadIds = ref(new Set<string>())
+  let latestRefresh = 0
+  // Preserva confirmações recebidas enquanto a listagem atual está em andamento.
+  const confirmedDuringRefresh = new Map<string, Pick<StudentNotificationItem, 'read' | 'readAt'>>()
 
   const readIds = computed({
     get: () => (demo.scenario ? demoReadIds.value : regularReadIds.value),
@@ -64,46 +63,61 @@ export const useStudentNotificationsStore = defineStore('student-notifications',
     demoReadIds.value = [...(scenario?.readNoticeIds ?? [])]
   }, { immediate: true, flush: 'sync' })
 
+  // A demonstração suspende a conta simulada comum e restaura seus dados ao sair.
   let regularStudentId = studentDemoSelection() ? undefined : studentId.value
   watch(studentId, id => {
     if (!studentDemoSelection() && id !== regularStudentId) {
       regularStudentId = id
       regularReadIds.value = []
-      apiItems.value = []
-      error.value = null
     }
   }, { flush: 'sync' })
 
+  watch([studentId, () => demo.scenario, () => session.pending], () => {
+    sessionRevision.value++
+    apiItems.value = []
+    pendingReadIds.value.clear()
+    confirmedDuringRefresh.clear()
+    loading.value = false
+    error.value = null
+  }, { immediate: true, flush: 'sync' })
+
   async function refresh() {
-    if (!studentId.value || isDemoMode.value) {
-      apiItems.value = []
-      error.value = null
-      loading.value = false
-      return
-    }
+    if (!studentId.value || session.pending || isDemoMode.value) return
+    const revision = sessionRevision.value
+    const request = ++latestRefresh
+    const isCurrent = () => revision === sessionRevision.value && request === latestRefresh
+    confirmedDuringRefresh.clear()
     loading.value = true
     error.value = null
     try {
       const page = await client.listarParaAluno({ page: 0, size: 50 })
-      apiItems.value = page.content.map(mapApiNotice)
+      if (!isCurrent()) return
+      apiItems.value = page.content.map(item => ({
+        ...mapApiNotice(item),
+        ...confirmedDuringRefresh.get(item.id),
+      }))
     } catch (err) {
+      if (!isCurrent()) return
       if (!injectedClient) {
         apiItems.value = []
         error.value = null
       } else {
-        error.value = resolveErrorMessage(err, 'Não foi possível carregar os avisos.')
+        error.value = httpErrorMessage(err, 'Não foi possível carregar os avisos.')
       }
     } finally {
-      loading.value = false
+      if (isCurrent()) {
+        loading.value = false
+        confirmedDuringRefresh.clear()
+      }
     }
   }
 
-  watch([studentId, isDemoMode], () => {
+  watch(sessionRevision, () => {
     void refresh()
   }, { immediate: true })
 
   const notifications = computed<StudentNotificationItem[]>(() => {
-    if (!studentId.value) return []
+    if (!studentId.value || session.pending) return []
     if (isDemoMode.value) {
       const demoNotices = [...getDemonstrationNotices(studentId.value)]
         .sort((left, right) => right.publishedAt.localeCompare(left.publishedAt))
@@ -112,10 +126,27 @@ export const useStudentNotificationsStore = defineStore('student-notifications',
         read: readIds.value.includes(notice.id),
       }))
     }
-    return [...apiItems.value].sort((left, right) => right.publishedAt.localeCompare(left.publishedAt))
+    return apiItems.value
+      .map(item => pendingReadIds.value.has(item.id) ? { ...item, read: true } : item)
+      .sort((left, right) => right.publishedAt.localeCompare(left.publishedAt))
   })
 
   const unreadCount = computed(() => notifications.value.filter(notice => !notice.read).length)
+
+  async function markApiNotice(id: string, revision: number, fallback: string) {
+    pendingReadIds.value.add(id)
+    try {
+      const updated = await client.marcarComoLido(id)
+      if (revision !== sessionRevision.value) return
+      const reading = { read: updated.lido, readAt: updated.dataHoraLeitura }
+      if (loading.value) confirmedDuringRefresh.set(id, reading)
+      apiItems.value = apiItems.value.map(item => item.id === id ? { ...item, ...reading } : item)
+    } catch (err) {
+      if (revision === sessionRevision.value) error.value = httpErrorMessage(err, fallback)
+    } finally {
+      if (revision === sessionRevision.value) pendingReadIds.value.delete(id)
+    }
+  }
 
   async function markAsRead(id: string) {
     const target = notifications.value.find(notice => notice.id === id)
@@ -129,14 +160,7 @@ export const useStudentNotificationsStore = defineStore('student-notifications',
     }
 
     error.value = null
-    apiItems.value = apiItems.value.map(item => item.id === id ? { ...item, read: true } : item)
-    try {
-      const updated = await client.marcarComoLido(id)
-      apiItems.value = apiItems.value.map(item => item.id === id ? mapApiNotice(updated) : item)
-    } catch (err) {
-      apiItems.value = apiItems.value.map(item => item.id === id ? { ...item, read: false } : item)
-      error.value = resolveErrorMessage(err, 'Não foi possível marcar o aviso como lido.')
-    }
+    await markApiNotice(id, sessionRevision.value, 'Não foi possível marcar o aviso como lido.')
   }
 
   async function markAllAsRead() {
@@ -149,18 +173,9 @@ export const useStudentNotificationsStore = defineStore('student-notifications',
     }
 
     error.value = null
-    const unreadIds = new Set(unread.map(item => item.id))
-    const previous = apiItems.value.map(item => ({ ...item }))
-    apiItems.value = apiItems.value.map(item => unreadIds.has(item.id) ? { ...item, read: true } : item)
-
-    try {
-      const results = await Promise.all(unread.map(item => client.marcarComoLido(item.id)))
-      const mappedById = new Map(results.map(res => [res.id, mapApiNotice(res)]))
-      apiItems.value = apiItems.value.map(item => mappedById.get(item.id) ?? item)
-    } catch (err) {
-      apiItems.value = previous
-      error.value = resolveErrorMessage(err, 'Não foi possível marcar todos os avisos como lidos.')
-    }
+    const revision = sessionRevision.value
+    await Promise.all(unread.map(item =>
+      markApiNotice(item.id, revision, 'Não foi possível marcar todos os avisos como lidos.')))
   }
 
   return {

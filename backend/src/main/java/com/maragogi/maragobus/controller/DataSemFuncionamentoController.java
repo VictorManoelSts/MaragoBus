@@ -2,6 +2,9 @@ package com.maragogi.maragobus.controller;
 
 import com.maragogi.maragobus.dto.datasemfuncionamento.CadastroDataSemFuncionamentoRequest;
 import com.maragogi.maragobus.dto.datasemfuncionamento.DataSemFuncionamentoResponse;
+import com.maragogi.maragobus.dto.datasemfuncionamento.HistoricoDataSemFuncionamentoResponse;
+import com.maragogi.maragobus.dto.datasemfuncionamento.ReativacaoDataSemFuncionamentoRequest;
+import com.maragogi.maragobus.enums.EstadoDataSemFuncionamento;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.service.DataSemFuncionamentoService;
@@ -54,8 +57,9 @@ public class DataSemFuncionamentoController {
     public PagedModel<DataSemFuncionamentoResponse> consultarTodas(
             Authentication autenticacao,
             @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
-        return new PagedModel<>(service.consultarTodas(adminId(autenticacao), page, size));
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size,
+            @RequestParam(required = false) EstadoDataSemFuncionamento estado) {
+        return new PagedModel<>(service.consultarTodas(adminId(autenticacao), page, size, estado));
     }
 
     @GetMapping("/{id}")
@@ -63,10 +67,22 @@ public class DataSemFuncionamentoController {
         return service.consultarPorId(adminId(autenticacao), id);
     }
 
+    @GetMapping("/{id}/historico")
+    public PagedModel<HistoricoDataSemFuncionamentoResponse> consultarHistorico(
+            Authentication autenticacao,
+            @PathVariable UUID id,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
+        return new PagedModel<>(service.consultarHistorico(adminId(autenticacao), id, page, size));
+    }
+
     @PutMapping("/{id}/reativacao")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void reativar(Authentication autenticacao, @PathVariable UUID id) {
-        service.remover(adminId(autenticacao), id);
+    public void reativar(
+            Authentication autenticacao,
+            @PathVariable UUID id,
+            @Valid @RequestBody(required = false) ReativacaoDataSemFuncionamentoRequest dados) {
+        service.reativar(adminId(autenticacao), id, dados == null ? null : dados.motivo());
     }
 
     @ExceptionHandler(AccessDeniedException.class)

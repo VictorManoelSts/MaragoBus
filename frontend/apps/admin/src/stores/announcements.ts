@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { inject, ref } from 'vue'
 import type { InjectionKey } from 'vue'
 import {
-  AvisosApiError,
+  httpErrorMessage,
   createAvisosClient,
   type AvisosClient,
   type AvisoAdministrativoResponse,
@@ -11,21 +11,6 @@ import {
 } from '@maragobus/shared'
 
 export const avisosServiceKey: InjectionKey<AvisosClient> = Symbol('avisosService')
-
-function extractErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof AvisosApiError) {
-    return err.detail || err.message || fallback
-  }
-  if (typeof err === 'object' && err !== null) {
-    const record = err as { detail?: unknown; message?: unknown }
-    if (typeof record.detail === 'string' && record.detail) return record.detail
-    if (typeof record.message === 'string' && record.message) return record.message
-  }
-  if (err instanceof Error && err.message) {
-    return err.message
-  }
-  return fallback
-}
 
 export const useAdminAnnouncementsStore = defineStore('admin-announcements', () => {
   const session = useSessionStore()
@@ -52,7 +37,7 @@ export const useAdminAnnouncementsStore = defineStore('admin-announcements', () 
       items.value = page.content ?? []
       listState.value = 'ready'
     } catch (err) {
-      errorMessage.value = extractErrorMessage(err, 'Não foi possível carregar os avisos administrativos.')
+      errorMessage.value = httpErrorMessage(err, 'Não foi possível carregar os avisos administrativos.')
       listState.value = 'error'
     }
   }
@@ -76,7 +61,7 @@ export const useAdminAnnouncementsStore = defineStore('admin-announcements', () 
       }
       return created
     } catch (err) {
-      errorMessage.value = extractErrorMessage(err, 'Não foi possível publicar o aviso.')
+      errorMessage.value = httpErrorMessage(err, 'Não foi possível publicar o aviso.')
       throw err
     } finally {
       submitting.value = false
@@ -95,7 +80,7 @@ export const useAdminAnnouncementsStore = defineStore('admin-announcements', () 
       }
       return archived
     } catch (err) {
-      errorMessage.value = extractErrorMessage(err, 'Não foi possível arquivar o aviso.')
+      errorMessage.value = httpErrorMessage(err, 'Não foi possível arquivar o aviso.')
       throw err
     } finally {
       archivingId.value = archivingId.value === id ? null : archivingId.value
