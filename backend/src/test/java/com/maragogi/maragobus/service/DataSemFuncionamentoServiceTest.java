@@ -40,6 +40,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import javax.sql.DataSource;
 import java.time.*;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -92,6 +93,7 @@ class DataSemFuncionamentoIntegrationTest {
     @Autowired SuspensaoService suspensaoService;
     @Autowired ReservaService reservaService;
     @Autowired DataSemFuncionamentoRepository datasSemFuncionamento;
+    @Autowired HistoricoDataSemFuncionamentoRepository historicoDatas;
     @Autowired SuspensaoRepository suspensoes;
     @Autowired AdvertenciaRepository advertencias;
     @Autowired SolicitacaoAdvertenciaRepository solicitacoes;
@@ -159,6 +161,7 @@ class DataSemFuncionamentoIntegrationTest {
 
     private void limparBanco() {
         jdbc.execute("truncate table eventos_reserva");
+        jdbc.execute("truncate table historico_datas_sem_funcionamento");
         datasSemFuncionamento.deleteAllInBatch();
         jdbc.update("update advertencias set suspensao_id = null where suspensao_id is not null");
         suspensoes.deleteAllInBatch();
@@ -215,7 +218,7 @@ class DataSemFuncionamentoIntegrationTest {
         );
 
         UUID eventoId = transacao.execute(status -> {
-            assertTrue(datasSemFuncionamento.existsByData(quarta));
+            assertTrue(datasSemFuncionamento.existsByDataAndEstado(quarta, EstadoDataSemFuncionamento.ATIVA));
 
             var reservaQuarta = reservas.findById(reservaQuartaId).orElseThrow();
             assertEquals(StatusReserva.CANCELADA_SEM_FUNCIONAMENTO, reservaQuarta.getStatusReserva());
@@ -282,7 +285,7 @@ class DataSemFuncionamentoIntegrationTest {
 
             assertEquals(rollback ? 0 : 1, reserva.bloqueio().get(10, TimeUnit.SECONDS).reservasCanceladas());
             assertTrue(reserva.aguardou(), "A alteração deve aguardar o lock compartilhado da reserva.");
-            assertTrue(datasSemFuncionamento.existsByData(data));
+            assertTrue(datasSemFuncionamento.existsByDataAndEstado(data, EstadoDataSemFuncionamento.ATIVA));
             var historico = eventos.findByReservaIdOrderByDataHoraEventoAscIdAsc(reserva.id());
             if (rollback) {
                 assertFalse(reservas.existsById(reserva.id()));
@@ -319,7 +322,7 @@ class DataSemFuncionamentoIntegrationTest {
                 return reservaConcorrente;
             });
 
-            assertEquals(!rollback, datasSemFuncionamento.existsByData(data));
+            assertEquals(!rollback, datasSemFuncionamento.existsByDataAndEstado(data, EstadoDataSemFuncionamento.ATIVA));
             if (!rollback && !dataAutomatica) {
                 var erro = assertThrows(ExecutionException.class, () -> tentativa.get(10, TimeUnit.SECONDS));
                 var causa = assertInstanceOf(RegraNegocioException.class, erro.getCause());
@@ -396,7 +399,7 @@ class DataSemFuncionamentoIntegrationTest {
         }
 
         transacao.executeWithoutResult(status -> {
-            assertFalse(datasSemFuncionamento.existsByData(data));
+            assertFalse(datasSemFuncionamento.existsByDataAndEstado(data, EstadoDataSemFuncionamento.ATIVA));
             var reserva = reservas.findById(reservaId).orElseThrow();
             assertEquals(StatusReserva.CONFIRMADA, reserva.getStatusReserva());
             assertNull(reserva.getDataHoraCancelamento());
@@ -507,21 +510,44 @@ class DataSemFuncionamentoIntegrationTest {
     }
 
     @Test
-    void deveReativarSemRestaurarReservaEPermitirNovaApenasNaJanela() {
+    void deveReativarSemApagarHistoricoSemRestaurarReservaEPermitirNovaApenasNaJanela() {
         LocalDate quarta = LocalDate.of(2026, 10, 14);
         UUID reservaOriginal = criarReservaConfirmada(quarta);
         var bloqueio = new CadastroDataSemFuncionamentoRequest(quarta, "Recesso");
 
         var cadastro = dataSemFuncionamentoService.cadastrar(adminId, bloqueio);
-        assertEquals(quarta, dataSemFuncionamentoService.consultarPorId(adminId, cadastro.id()).data());
-        dataSemFuncionamentoService.remover(adminId, cadastro.id());
-        assertThrows(RecursoNaoEncontradoException.class,
-                () -> dataSemFuncionamentoService.consultarPorId(adminId, cadastro.id()));
+        assertEquals(EstadoDataSemFuncionamento.ATIVA, cadastro.estado());
+        assertEquals(1, cadastro.reservasCanceladas());
 
-        var novoBloqueio = dataSemFuncionamentoService.cadastrar(adminId, bloqueio);
-        assertEquals(0, novoBloqueio.reservasCanceladas());
-        dataSemFuncionamentoService.remover(adminId, novoBloqueio.id());
+        dataSemFuncionamentoService.reativar(adminId, cadastro.id(), "Recesso cancelado");
 
+        // O registro continua consultável, agora REATIVADA, com autoria e motivo da reativação.
+        var reativada = dataSemFuncionamentoService.consultarPorId(adminId, cadastro.id());
+        assertEquals(quarta, reativada.data());
+        assertEquals(EstadoDataSemFuncionamento.REATIVADA, reativada.estado());
+        assertEquals(adminId, reativada.reativadoPorId());
+        assertEquals("Recesso cancelado", reativada.motivoReativacao());
+        assertNotNull(reativada.dataHoraReativacao());
+        assertEquals("Recesso", reativada.motivo());
+        assertEquals(1, datasSemFuncionamento.count());
+
+        // Histórico: bloqueio e reativação, na ordem, com estado anterior e efeitos do bloqueio.
+        var eventosCalendario = dataSemFuncionamentoService
+                .consultarHistorico(adminId, cadastro.id(), 0, 10).getContent();
+        assertEquals(2, eventosCalendario.size());
+        assertEquals(TipoEventoDataSemFuncionamento.BLOQUEIO, eventosCalendario.get(0).tipoEvento());
+        assertNull(eventosCalendario.get(0).estadoAnterior());
+        assertEquals(EstadoDataSemFuncionamento.ATIVA, eventosCalendario.get(0).estadoNovo());
+        assertEquals(1, eventosCalendario.get(0).reservasCanceladas());
+        assertEquals(TipoEventoDataSemFuncionamento.REATIVACAO, eventosCalendario.get(1).tipoEvento());
+        assertEquals(EstadoDataSemFuncionamento.ATIVA, eventosCalendario.get(1).estadoAnterior());
+        assertEquals(EstadoDataSemFuncionamento.REATIVADA, eventosCalendario.get(1).estadoNovo());
+        assertEquals("Recesso cancelado", eventosCalendario.get(1).motivo());
+        assertEquals(adminId, eventosCalendario.get(1).autorId());
+
+        // Reserva cancelada não volta; nova reserva só quando a janela real abre (terça 17h).
+        assertEquals(StatusReserva.CANCELADA_SEM_FUNCIONAMENTO,
+                reservas.findById(reservaOriginal).orElseThrow().getStatusReserva());
         relogio.definir("2026-10-13T16:59:59");
         assertThrows(RegraNegocioException.class,
                 () -> reservaService.cadastrar(alunoId, new CriacaoReservaRequest(quarta)));
@@ -535,17 +561,162 @@ class DataSemFuncionamentoIntegrationTest {
     }
 
     @Test
+    void deveBloquearNovamenteDataReativadaReaproveitandoRegistroEAcumulandoHistorico() {
+        LocalDate quarta = LocalDate.of(2026, 10, 14);
+        var primeiro = dataSemFuncionamentoService.cadastrar(
+                adminId, new CadastroDataSemFuncionamentoRequest(quarta, "Recesso"));
+        dataSemFuncionamentoService.reativar(adminId, primeiro.id(), null);
+
+        var segundo = dataSemFuncionamentoService.cadastrar(
+                adminId, new CadastroDataSemFuncionamentoRequest(quarta, "Manutenção"));
+
+        // Uma única configuração por data: mesmo id, estado ATIVA de novo, sem resíduos da reativação.
+        assertEquals(primeiro.id(), segundo.id());
+        assertEquals(EstadoDataSemFuncionamento.ATIVA, segundo.estado());
+        assertEquals("Manutenção", segundo.motivo());
+        assertNull(segundo.reativadoPorId());
+        assertNull(segundo.dataHoraReativacao());
+        assertNull(segundo.motivoReativacao());
+        assertEquals(1, datasSemFuncionamento.count());
+        assertThrows(RegraNegocioException.class, () -> dataSemFuncionamentoService.cadastrar(
+                adminId, new CadastroDataSemFuncionamentoRequest(quarta, "Duplicado")));
+
+        var historicoCompleto = dataSemFuncionamentoService.consultarHistorico(adminId, primeiro.id(), 0, 10)
+                .getContent();
+        assertEquals(List.of(TipoEventoDataSemFuncionamento.BLOQUEIO, TipoEventoDataSemFuncionamento.REATIVACAO,
+                        TipoEventoDataSemFuncionamento.REBLOQUEIO),
+                historicoCompleto.stream().map(e -> e.tipoEvento()).toList());
+        assertEquals(EstadoDataSemFuncionamento.REATIVADA, historicoCompleto.get(2).estadoAnterior());
+        assertEquals("Recesso", historicoCompleto.get(2).motivoAnterior());
+        assertEquals("Manutenção", historicoCompleto.get(2).motivo());
+    }
+
+    @Test
+    void deveRejeitarReativacaoRepetidaSemDuplicarHistorico() {
+        LocalDate quarta = LocalDate.of(2026, 10, 14);
+        var cadastro = dataSemFuncionamentoService.cadastrar(
+                adminId, new CadastroDataSemFuncionamentoRequest(quarta, "Recesso"));
+
+        dataSemFuncionamentoService.reativar(adminId, cadastro.id(), null);
+        assertThrows(RegraNegocioException.class,
+                () -> dataSemFuncionamentoService.reativar(adminId, cadastro.id(), null));
+
+        assertEquals(2, historicoDatas.count());
+        var reativacao = dataSemFuncionamentoService.consultarHistorico(adminId, cadastro.id(), 0, 10)
+                .getContent().get(1);
+        assertEquals(DataSemFuncionamentoService.MOTIVO_REATIVACAO_PADRAO, reativacao.motivo());
+        assertThrows(RecursoNaoEncontradoException.class,
+                () -> dataSemFuncionamentoService.reativar(adminId, UUID.randomUUID(), null));
+    }
+
+    @Test
+    void deveSerializarReativacoesConcorrentesERegistrarUmaUnicaTransicao() throws Exception {
+        var cadastro = dataSemFuncionamentoService.cadastrar(adminId,
+                new CadastroDataSemFuncionamentoRequest(LocalDate.of(2026, 10, 14), "Recesso"));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var largada = new java.util.concurrent.CountDownLatch(1);
+            List<Future<Boolean>> tentativas = new java.util.ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                tentativas.add(executor.submit(() -> {
+                    largada.await();
+                    try {
+                        dataSemFuncionamentoService.reativar(adminId, cadastro.id(), "Concorrente");
+                        return true;
+                    } catch (RegraNegocioException esperado) {
+                        return false;
+                    }
+                }));
+            }
+            largada.countDown();
+            long sucessos = 0;
+            for (var tentativa : tentativas) {
+                if (tentativa.get(30, TimeUnit.SECONDS)) {
+                    sucessos++;
+                }
+            }
+            assertEquals(1, sucessos);
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals(2, historicoDatas.count());
+    }
+
+    @Test
+    void deveFiltrarPorEstadoEIgnorarDatasReativadasNosCalculosDeSuspensao() {
+        // Segunda 12/10 às 18:00: terça 13/10 foi bloqueada e reativada -> volta a ser dia efetivo.
+        relogio.definir("2026-10-12T18:00:00");
+        LocalDate terca = LocalDate.of(2026, 10, 13);
+        var bloqueio = dataSemFuncionamentoService.cadastrar(
+                adminId, new CadastroDataSemFuncionamentoRequest(terca, "Recesso"));
+        dataSemFuncionamentoService.cadastrar(adminId,
+                new CadastroDataSemFuncionamentoRequest(LocalDate.of(2026, 10, 16), "Feriado"));
+        dataSemFuncionamentoService.reativar(adminId, bloqueio.id(), "Recesso cancelado");
+
+        assertEquals(1, dataSemFuncionamentoService
+                .consultarTodas(adminId, 0, 10, EstadoDataSemFuncionamento.ATIVA).getTotalElements());
+        assertEquals(1, dataSemFuncionamentoService
+                .consultarTodas(adminId, 0, 10, EstadoDataSemFuncionamento.REATIVADA).getTotalElements());
+        assertEquals(2, dataSemFuncionamentoService.consultarTodas(adminId, 0, 10).getTotalElements());
+        assertEquals(java.util.Set.of(LocalDate.of(2026, 10, 16)),
+                datasSemFuncionamento.findDatasAPartirDe(LocalDate.of(2026, 10, 12)));
+        assertEquals(java.util.Set.of(), datasSemFuncionamento.findDatasNoPeriodo(terca, terca));
+
+        analiseService.aprovar(adminId, novaSolicitacaoPendente("Adv 1"), new AprovacaoSolicitacaoAdvertenciaRequest(null));
+        analiseService.aprovar(adminId, novaSolicitacaoPendente("Adv 2"), new AprovacaoSolicitacaoAdvertenciaRequest(null));
+        var aprovacao3 = analiseService.aprovar(adminId, novaSolicitacaoPendente("Adv 3"),
+                new AprovacaoSolicitacaoAdvertenciaRequest(null));
+        suspensaoService.definirDuracao(adminId, aprovacao3.suspensaoId(),
+                new DefinicaoDuracaoSuspensaoRequest(1, "Reincidência"));
+
+        transacao.executeWithoutResult(status -> {
+            var suspensao = suspensoes.findById(aprovacao3.suspensaoId()).orElseThrow();
+            assertEquals(terca, suspensao.getDataInicio());
+            assertEquals(terca, suspensao.getDataFim());
+        });
+    }
+
+    @Test
+    void deveReverterReativacaoQuandoHistoricoFalhaNoPostgres() {
+        LocalDate quarta = LocalDate.of(2026, 10, 14);
+        var cadastro = dataSemFuncionamentoService.cadastrar(
+                adminId, new CadastroDataSemFuncionamentoRequest(quarta, "Recesso"));
+
+        jdbc.execute("alter table historico_datas_sem_funcionamento "
+                + "add constraint teste_rejeitar_reativacao check (tipo_evento <> 'REATIVACAO')");
+        try {
+            assertThrows(RuntimeException.class,
+                    () -> dataSemFuncionamentoService.reativar(adminId, cadastro.id(), null));
+        } finally {
+            jdbc.execute("alter table historico_datas_sem_funcionamento drop constraint teste_rejeitar_reativacao");
+        }
+
+        // Falha do histórico obrigatório reverte a mudança de estado (GAP-022).
+        assertEquals(EstadoDataSemFuncionamento.ATIVA,
+                dataSemFuncionamentoService.consultarPorId(adminId, cadastro.id()).estado());
+        assertEquals(1, historicoDatas.count());
+    }
+
+    @Test
     void deveRejeitarUsuariosSemAdministradorAtivo() {
         assertThrows(AccessDeniedException.class,
                 () -> dataSemFuncionamentoService.consultarTodas(alunoId, 0, 10));
+        assertThrows(AccessDeniedException.class,
+                () -> dataSemFuncionamentoService.consultarHistorico(motoristaId, UUID.randomUUID(), 0, 10));
+        assertThrows(AccessDeniedException.class,
+                () -> dataSemFuncionamentoService.reativar(alunoId, UUID.randomUUID(), null));
+        assertThrows(AccessDeniedException.class,
+                () -> dataSemFuncionamentoService.reativar(motoristaId, UUID.randomUUID(), null));
 
         transacao.executeWithoutResult(status -> usuarios.findById(adminId).orElseThrow().setAtivo(false));
         assertThrows(AccessDeniedException.class,
                 () -> dataSemFuncionamentoService.consultarPorId(adminId, UUID.randomUUID()));
+        assertThrows(AccessDeniedException.class,
+                () -> dataSemFuncionamentoService.reativar(adminId, UUID.randomUUID(), null));
     }
 
     @Test
-    void deveConsultarPaginadoRejeitarDuplicidadeERemoverSomenteDataFutura() {
+    void deveConsultarPaginadoRejeitarDuplicidadeEReativarSomenteDataFutura() {
         LocalDate quarta = LocalDate.of(2026, 10, 14);
         LocalDate sexta = LocalDate.of(2026, 10, 16);
 
@@ -562,15 +733,17 @@ class DataSemFuncionamentoIntegrationTest {
         assertEquals(quarta, pagina.getContent().get(0).data());
         assertEquals(sexta, pagina.getContent().get(1).data());
 
-        // Remoção de data futura permitida
-        dataSemFuncionamentoService.remover(adminId, rSexta.id());
-        assertEquals(1, datasSemFuncionamento.count());
+        // Reativação de data futura permitida; o registro não é apagado
+        dataSemFuncionamentoService.reativar(adminId, rSexta.id(), null);
+        assertEquals(2, datasSemFuncionamento.count());
+        assertEquals(1, dataSemFuncionamentoService
+                .consultarTodas(adminId, 0, 10, EstadoDataSemFuncionamento.ATIVA).getTotalElements());
 
-        // Avançando para quinta 15/10, quarta 14/10 vira passada e não pode mais ser removida
+        // Avançando para quinta 15/10, quarta 14/10 vira passada e não pode mais ser reativada
         relogio.definir("2026-10-15T10:00:00");
-        assertThrows(RegraNegocioException.class, () -> dataSemFuncionamentoService.remover(adminId, rQuarta.id()));
+        assertThrows(RegraNegocioException.class, () -> dataSemFuncionamentoService.reativar(adminId, rQuarta.id(), null));
         assertThrows(RegraNegocioException.class, () -> dataSemFuncionamentoService.cadastrar(
                 adminId, new CadastroDataSemFuncionamentoRequest(quarta, "Data passada")));
-        assertEquals(1, datasSemFuncionamento.count());
+        assertEquals(2, datasSemFuncionamento.count());
     }
 }
