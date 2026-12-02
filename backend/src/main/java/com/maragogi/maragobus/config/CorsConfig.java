@@ -75,6 +75,7 @@ public class CorsConfig {
                         .requestMatchers("/api/alunos/me/perfil", "/api/reservas", "/api/reservas/**",
                                 "/api/avisos/aluno", "/api/avisos/*/leitura").hasRole("ALUNO")
                         .requestMatchers("/api/motorista/**").hasRole("MOTORISTA")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/distribuicoes/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/solicitacoes-advertencia").hasRole("MOTORISTA")
                         .requestMatchers("/api/usuarios/**", "/api/cursos/**", "/api/cursos-ofertados/**",
                                 "/api/faculdades/**", "/api/pontos-embarque/**", "/api/datas-sem-funcionamento/**",

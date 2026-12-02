@@ -105,12 +105,51 @@ O tratamento global usa `ErroApiResponse` com `codigo`, `mensagem`, `instante`, 
 {"type":"about:blank","title":"Conflict","status":409,"detail":"Já existe um curso com este nome."}
 ```
 
+## Distribuição de transporte
+
+Há uma distribuição compartilhada por data de transporte. Qualquer MOTORISTA ativo edita, publica e reabre. O ADMIN só consulta. O ALUNO recebe `403` em todas as rotas desta seção. Sem token, a resposta é `401`.
+
+| Rota | Papel | Entrada | Sucesso |
+| --- | --- | --- | --- |
+| `GET /api/motorista/distribuicoes/{data}` | MOTORISTA | `data` no formato `AAAA-MM-DD` | `200` com `DistribuicaoTransporteResponse` |
+| `GET /api/motorista/distribuicoes/{data}/historico` | MOTORISTA | `page` (padrão `0`, mínimo `0`) e `size` (padrão `10`, de `1` a `50`) | `200` com página de `HistoricoDistribuicaoResponse` (`content` e `page`) |
+| `PUT /api/motorista/distribuicoes/rascunho` | MOTORISTA | `dataUtilizacao`, `versaoEsperada` (nula na criação) e `itens` com `faculdadeId` e `motoristaId` | `200` com `DistribuicaoTransporteResponse` |
+| `POST /api/motorista/distribuicoes/publicacao` | MOTORISTA | `dataUtilizacao` e `versaoEsperada` | `200` com `DistribuicaoTransporteResponse` e nova publicação imutável |
+| `POST /api/motorista/distribuicoes/reabertura` | MOTORISTA | `dataUtilizacao` e `versaoEsperada` | `200` com `DistribuicaoTransporteResponse` em `RASCUNHO` |
+| `GET /api/admin/distribuicoes/{data}` | ADMIN | igual à consulta do MOTORISTA | `200` com `DistribuicaoTransporteResponse` |
+| `GET /api/admin/distribuicoes/{data}/historico` | ADMIN | igual ao histórico do MOTORISTA | `200` com página de `HistoricoDistribuicaoResponse` |
+
+Em `/api/admin/distribuicoes`, qualquer método diferente de `GET` recebe `403`. Edição, publicação e reabertura pelo ADMIN não existem.
+
+Regras reaproveitadas do Service:
+
+- Edição, publicação e reabertura só valem no dia de transporte, a partir das 11h (America/Maceio) até 23:59:59. A partir de 00:00 do dia seguinte a operação é recusada. A consulta não tem janela.
+- A reabertura só vale para distribuição `PUBLICADA`. Ela volta o estado para `RASCUNHO` e preserva a última publicação, que nunca é alterada.
+- `versaoEsperada` deve ser a `versao` mais recente lida pelo cliente. Se outro motorista alterou antes, a resposta é `409`. Em duas chamadas simultâneas com a mesma versão, só uma vence e a outra recebe `409`.
+- Se uma reserva muda ou um motorista atribuído é desativado, a última publicação continua visível, mas `status` e `ultimaPublicacao.estadoOperacional` passam a `DESATUALIZADA`.
+
+| Status | Quando |
+| --- | --- |
+| `400` | Data inválida, `versaoEsperada` ausente ou paginação fora dos limites |
+| `401` | Sem token ou token inválido |
+| `403` | Papel sem permissão |
+| `404` | Não há distribuição para a data |
+| `409` | Janela fechada, conflito de versão, reabertura de distribuição que já está em rascunho ou outra regra de negócio |
+
+Os erros usam o envelope `ErroApiResponse` (por exemplo `codigo: "CONFLITO_NEGOCIO"`).
+
+`DistribuicaoTransporteResponse`: `id`, `dataUtilizacao`, `status` (`RASCUNHO`, `PUBLICADA` ou `DESATUALIZADA`), `versao`, `numeroRevisao`, `ultimoEditorId`, `ultimoEditorNome`, `dataHoraUltimaEdicao`, `publicadoPorId`, `publicadoPorNome`, `dataHoraPublicacao`, `itens` (`faculdadeId`, `faculdadeNome`, `motoristaId`, `motoristaNome`) e `ultimaPublicacao` (`numeroVersao`, `autorId`, `autorNome`, `publicadaEm`, `atribuicoes`, `estadoOperacional`).
+
+`HistoricoDistribuicaoResponse`: `id`, `numeroRevisao`, `acao` (`CRIACAO`, `EDICAO`, `PUBLICACAO`, `REABERTURA` ou `TRANSFERENCIA`), `motoristaResponsavelId`, `motoristaResponsavelNome`, `dataHora` e `resumoAlteracao`.
+
+A consulta do ALUNO (última publicação e pendência) tem card próprio e não faz parte desta seção.
+
 ## Demais módulos
 
 | Módulo | Rotas implementadas |
 | --- | --- |
 | Calendário | ADMIN usa `POST` e `GET /api/datas-sem-funcionamento`, `GET /api/datas-sem-funcionamento/{id}` e `PUT /api/datas-sem-funcionamento/{id}/reativacao`. |
-| Distribuição | MOTORISTA usa `GET /api/motorista/distribuicoes/{data}`, `PUT /api/motorista/distribuicoes/rascunho` e `POST /api/motorista/distribuicoes/publicacao`. |
+| Distribuição | MOTORISTA usa `GET /api/motorista/distribuicoes/{data}`, `GET /api/motorista/distribuicoes/{data}/historico`, `PUT /api/motorista/distribuicoes/rascunho`, `POST /api/motorista/distribuicoes/publicacao` e `POST /api/motorista/distribuicoes/reabertura`. ADMIN consulta, somente leitura, em `GET /api/admin/distribuicoes/{data}` e `GET /api/admin/distribuicoes/{data}/historico`. Detalhes em [Distribuição de transporte](#distribuição-de-transporte). |
 | Advertências | MOTORISTA usa `POST /api/solicitacoes-advertencia`. ADMIN usa `GET /api/solicitacoes-advertencia/pendentes` e `POST /api/solicitacoes-advertencia/{id}/aprovar` ou `/{id}/recusar`. |
 | Suspensões | ADMIN usa `GET /api/suspensoes`, `GET /api/suspensoes/alunos/{alunoId}` e `POST /api/suspensoes/{id}/duracao`. |
 | Avisos | ADMIN usa `POST` e `GET /api/avisos`, `PUT /api/avisos/{id}`, `GET /api/avisos/{id}/historico` e `POST /api/avisos/{id}/arquivar`. ALUNO usa `GET /api/avisos/aluno` e `POST /api/avisos/{id}/leitura`. |
