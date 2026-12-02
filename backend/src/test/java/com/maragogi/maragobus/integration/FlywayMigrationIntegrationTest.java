@@ -191,7 +191,7 @@ class FlywayMigrationIntegrationTest {
                 .load()
                 .migrate();
 
-        assertEquals(13, resultado.migrationsExecuted);
+        assertEquals(14, resultado.migrationsExecuted);
 
         try (var conn = DriverManager.getConnection(urlLegado, POSTGRES.getUsername(), POSTGRES.getPassword());
              var st = conn.createStatement()) {
@@ -207,6 +207,80 @@ class FlywayMigrationIntegrationTest {
             try (var rs = st.executeQuery("SELECT suspensao_id FROM advertencias WHERE id = '" + advertenciaId + "'")) {
                 assertTrue(rs.next());
                 assertEquals(suspensaoId.toString(), rs.getString("suspensao_id"));
+            }
+        }
+    }
+
+    @Test
+    void devePreservarDatasLegadasGerarHistoricoDeOrigemEProtegerContraExclusaoFisica() throws Exception {
+        jdbc.execute("CREATE DATABASE maragobus_calendario_legado_test");
+        String url = POSTGRES.getJdbcUrl().replace("/maragobus_flyway_test", "/maragobus_calendario_legado_test");
+        var configuracao = Flyway.configure()
+                .dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
+                .locations("classpath:db/migration");
+        configuracao.target("1.13").load().migrate();
+
+        UUID adminId = UUID.randomUUID();
+        UUID dataId = UUID.randomUUID();
+        try (var conn = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword())) {
+            try (var st = conn.prepareStatement("""
+                    INSERT INTO usuarios (id, nome, cpf, telefone, endereco, email, senha, ativo, tipo_usuario)
+                    VALUES (?, 'Admin Legado', '52998224725', '82999998888', 'Centro', 'admin@legado.test', 'hash', true, 'ADMIN')
+                    """)) {
+                st.setObject(1, adminId);
+                st.executeUpdate();
+            }
+            try (var st = conn.prepareStatement("""
+                    INSERT INTO datas_sem_funcionamento (id, data, motivo, administrador_responsavel_id, data_hora_cadastro)
+                    VALUES (?, DATE '2026-12-24', 'Recesso legado', ?, TIMESTAMP '2026-11-20 09:30:00')
+                    """)) {
+                st.setObject(1, dataId);
+                st.setObject(2, adminId);
+                st.executeUpdate();
+            }
+        }
+
+        assertEquals(1, configuracao.target("1.14").load().migrate().migrationsExecuted);
+        try (var conn = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword())) {
+            try (var st = conn.prepareStatement(
+                    "SELECT estado, versao, reativado_por_id FROM datas_sem_funcionamento WHERE id = ?")) {
+                st.setObject(1, dataId);
+                try (var resultado = st.executeQuery()) {
+                    assertTrue(resultado.next());
+                    assertEquals("ATIVA", resultado.getString("estado"));
+                    assertEquals(0L, resultado.getLong("versao"));
+                    assertNull(resultado.getObject("reativado_por_id"));
+                }
+            }
+            try (var st = conn.prepareStatement("""
+                    SELECT tipo_evento, estado_anterior, estado_novo, motivo, autor_id, instante, data
+                      FROM historico_datas_sem_funcionamento WHERE data_sem_funcionamento_id = ?
+                    """)) {
+                st.setObject(1, dataId);
+                try (var resultado = st.executeQuery()) {
+                    assertTrue(resultado.next());
+                    assertEquals("BLOQUEIO", resultado.getString("tipo_evento"));
+                    assertNull(resultado.getString("estado_anterior"));
+                    assertEquals("ATIVA", resultado.getString("estado_novo"));
+                    assertEquals("Recesso legado", resultado.getString("motivo"));
+                    assertEquals(adminId, resultado.getObject("autor_id", UUID.class));
+                    assertEquals("2026-11-20 09:30:00.0", resultado.getTimestamp("instante").toString());
+                    assertEquals("2026-12-24", resultado.getDate("data").toString());
+                    assertFalse(resultado.next());
+                }
+            }
+
+            // Histórico é append-only e impede a exclusão física do bloqueio que o referencia.
+            try (var st = conn.createStatement()) {
+                assertThrows(java.sql.SQLException.class, () -> st.executeUpdate(
+                        "UPDATE historico_datas_sem_funcionamento SET motivo = 'adulterado'"));
+                assertThrows(java.sql.SQLException.class, () -> st.executeUpdate(
+                        "DELETE FROM historico_datas_sem_funcionamento"));
+                assertThrows(java.sql.SQLException.class, () -> st.executeUpdate(
+                        "DELETE FROM datas_sem_funcionamento"));
+                // Estado REATIVADA exige autor, momento e motivo da reativação.
+                assertThrows(java.sql.SQLException.class, () -> st.executeUpdate(
+                        "UPDATE datas_sem_funcionamento SET estado = 'REATIVADA'"));
             }
         }
     }

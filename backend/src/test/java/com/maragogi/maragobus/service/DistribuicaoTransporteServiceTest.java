@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.service;
 
+import com.maragogi.maragobus.enums.EstadoDataSemFuncionamento;
 import com.maragogi.maragobus.domain.reserva.RegrasTemporaisReserva;
 import com.maragogi.maragobus.dto.distribuicao.ItemDistribuicaoRequest;
 import com.maragogi.maragobus.dto.distribuicao.PublicarDistribuicaoRequest;
@@ -133,7 +134,7 @@ class DistribuicaoTransporteServiceTest {
                 () -> service("2026-10-15T00:00:00").salvarRascunho(motorista1.getId(), req));
 
         // Data cadastrada sem funcionamento
-        when(datasSemFuncionamento.existsByData(data)).thenReturn(true);
+        when(datasSemFuncionamento.existsByDataAndEstado(data, EstadoDataSemFuncionamento.ATIVA)).thenReturn(true);
         assertThrows(RegraNegocioException.class,
                 () -> service("2026-10-14T11:00:00").salvarRascunho(motorista1.getId(), req));
     }

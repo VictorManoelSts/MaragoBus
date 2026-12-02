@@ -1,5 +1,6 @@
 package com.maragogi.maragobus.integration;
 
+import com.maragogi.maragobus.enums.EstadoDataSemFuncionamento;
 import com.maragogi.maragobus.dto.datasemfuncionamento.CadastroDataSemFuncionamentoRequest;
 import com.maragogi.maragobus.entity.Usuario;
 import com.maragogi.maragobus.enums.TipoUsuario;
@@ -67,19 +68,19 @@ class CalendarioPostgresIntegrationTest {
 
         transacao.executeWithoutResult(status -> {
             calendario.cadastrar(admin.getId(), solicitacao);
-            assertTrue(datas.existsByData(solicitacao.data()));
+            assertTrue(datas.existsByDataAndEstado(solicitacao.data(), EstadoDataSemFuncionamento.ATIVA));
 
             // REQUIRES_NEW usa outra conexao enquanto a primeira ainda detem o lock.
             outraSessao.executeWithoutResult(leitura -> {
                 assertEquals(Boolean.FALSE, jdbc.queryForObject(tentarLockCompartilhado, Boolean.class));
-                assertFalse(datas.existsByData(solicitacao.data()));
+                assertFalse(datas.existsByDataAndEstado(solicitacao.data(), EstadoDataSemFuncionamento.ATIVA));
             });
             status.setRollbackOnly();
         });
 
         outraSessao.executeWithoutResult(status -> {
             assertEquals(Boolean.TRUE, jdbc.queryForObject(tentarLockCompartilhado, Boolean.class));
-            assertFalse(datas.existsByData(solicitacao.data()));
+            assertFalse(datas.existsByDataAndEstado(solicitacao.data(), EstadoDataSemFuncionamento.ATIVA));
         });
 
         var resposta = calendario.cadastrar(admin.getId(), solicitacao);
