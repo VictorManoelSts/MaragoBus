@@ -34,6 +34,12 @@ describe('Store da distribuição de faculdades', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-16T13:00:00.000Z'))
     await seedReservations()
+    const session = useSessionStore()
+    const author = session.user
+    useCollegeDistributionsStore()
+    session.user = { id: 'driver-a', name: 'Motorista A', role: 'driver' }
+    session.user = { id: 'driver-b', name: 'Motorista B', role: 'driver' }
+    session.user = author
     vi.setSystemTime(new Date('2026-11-16T14:00:00.000Z'))
   })
 
@@ -130,13 +136,19 @@ describe('Store da distribuição de faculdades', () => {
     expect(store.publish('2026-11-18')).toBe('outside-window')
   })
 
-  it('atualiza quantidades reativamente após cancelamento e mantém a atribuição', () => {
+  it('congela os totais publicados, revalida cancelamentos e preserva versões ao republicar', () => {
     const distributions = useCollegeDistributionsStore()
     const reservations = useReservationsStore()
     const driver = { id: 'driver-a', name: 'Motorista A', role: 'driver' as const }
     distributions.assign(travelDate, 'Faculdade A', driver, true)
     distributions.assign(travelDate, 'Faculdade B', driver)
     distributions.publish(travelDate)
+    const publication = distributions.getPublications(travelDate)[0]!
+    expect(publication).toMatchObject({ version: 1, totalStudents: 3 })
+    expect(Object.isFrozen(publication)).toBe(true)
+    expect(Object.isFrozen(publication.colleges)).toBe(true)
+    expect(Object.isFrozen(publication.colleges[0])).toBe(true)
+    expect(Object.isFrozen(publication.colleges[0]?.driver)).toBe(true)
     const distribution = computed(() => distributions.getDistribution(travelDate))
     expect(distribution.value?.colleges[0]).toMatchObject({
       studentCount: 2, driver: { id: driver.id, name: driver.name },
@@ -146,16 +158,66 @@ describe('Store da distribuição de faculdades', () => {
     expect(distribution.value).toBeUndefined()
     useSessionStore().user = driver
     expect(distribution.value?.colleges[0]).toMatchObject({
-      studentCount: 1, driver: { id: driver.id, name: driver.name },
+      studentCount: 2, driver: { id: driver.id, name: driver.name },
     })
     useSessionStore().user = { id: 'aluno-b', name: 'Aluno aluno-b', role: 'student' }
     expect(reservations.cancel(reservations.studentReservations[0]!.id)).toBe('cancelled')
     expect(distribution.value).toBeUndefined()
     useSessionStore().user = driver
-    expect(distribution.value).toMatchObject({ status: 'PUBLICADA', totalStudents: 1 })
+    expect(distributions.getOrganization(travelDate, new Date()).needsRevalidation).toBe(true)
+    expect(distribution.value).toMatchObject({ status: 'PUBLICADA', totalStudents: 3 })
+    expect(distributions.reopen(travelDate)).toBe('reopened')
+    expect(distributions.getOrganization(travelDate, new Date()).publication).toBe(publication)
     expect(distribution.value?.colleges).toContainEqual({
       college: 'Faculdade A', studentCount: 0, driver: { id: driver.id, name: driver.name },
     })
+    expect(distributions.remove(travelDate, 'Faculdade A')).toBe('removed')
+    expect(publication.colleges[0]).toMatchObject({ studentCount: 2, driver: { id: driver.id } })
+    expect(distributions.publish(travelDate)).toBe('published')
+    expect(distributions.getPublications(travelDate)).toEqual([
+      publication, expect.objectContaining({ version: 2, totalStudents: 1, author: { id: driver.id, name: driver.name } }),
+    ])
+    expect(distributions.getOrganization(travelDate, new Date()).needsRevalidation).toBe(false)
+  })
+
+  it('exige atribuir uma nova faculdade antes de republicar', () => {
+    const store = useCollegeDistributionsStore()
+    const session = useSessionStore()
+    const driver = session.user!
+    store.assign(travelDate, 'Faculdade A', driver, true)
+    store.assign(travelDate, 'Faculdade B', driver)
+    expect(store.publish(travelDate)).toBe('published')
+    vi.setSystemTime(new Date('2026-11-16T13:59:59.999Z'))
+    confirmReservation('Faculdade C', 'aluno-d')
+    session.user = driver
+    vi.setSystemTime(new Date('2026-11-16T14:00:00.000Z'))
+    expect(store.getOrganization(travelDate, new Date()).needsRevalidation).toBe(true)
+    expect(store.reopen(travelDate)).toBe('reopened')
+    expect(store.publish(travelDate)).toBe('unassigned-colleges')
+    expect(store.assign(travelDate, 'Faculdade C', driver)).toBe('assigned')
+    expect(store.publish(travelDate)).toBe('published')
+  })
+
+  it('valida o cadastro demonstrativo do responsável e a perda de elegibilidade', () => {
+    const store = useCollegeDistributionsStore()
+    const session = useSessionStore()
+    const author = session.user!
+    expect(store.assign(travelDate, 'Faculdade A', { ...author, id: 'desconhecido' }, true)).toBe('invalid-driver')
+    expect(store.assign(travelDate, 'Faculdade A', { id: 'driver-a', name: 'Motorista A', role: 'driver' }, true)).toBe('assigned')
+    expect(store.assign(travelDate, 'Faculdade B', author)).toBe('assigned')
+    expect(store.publish(travelDate)).toBe('published')
+    session.user = { id: 'driver-a', name: 'Motorista A', role: 'driver', passwordChangeRequired: true }
+    expect(store.reopen(travelDate)).toBe('driver-required')
+    session.user = author
+    expect(store.getOrganization(travelDate, new Date()).needsRevalidation).toBe(true)
+    expect(store.reopen(travelDate)).toBe('reopened')
+    expect(store.getOrganization(travelDate, new Date()).canPublish).toBe(false)
+    expect(store.publish(travelDate)).toBe('invalid-driver')
+    expect(store.transfer(travelDate, 'Faculdade A', author)).toBe('transferred')
+    vi.setSystemTime(new Date('2026-11-17T02:59:59.999Z'))
+    expect(store.publish(travelDate)).toBe('published')
+    vi.setSystemTime(new Date('2026-11-17T03:00:00.000Z'))
+    expect(store.reopen(travelDate)).toBe('outside-window')
   })
 
   it('protege as consultas por papel e restaura o acesso compartilhado entre motoristas', async () => {

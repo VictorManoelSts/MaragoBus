@@ -176,7 +176,10 @@ describe('Organização de rotas', () => {
     await button(dialog(), 'Reabrir distribuição')!.trigger('click')
     expect(organization.text()).toContain('Rascunho')
     expect(document.activeElement?.textContent).toContain('reaberta com sucesso')
-    expect(organization.find('time:not(details time)').exists()).toBe(false)
+    expect(organization.get('[aria-label="Última distribuição publicada"]').get('time').attributes('datetime'))
+      .toBe(openTime.toISOString())
+    expect(organization.get('[aria-label="Última distribuição publicada"]').text())
+      .toContain('Publicada por Motorista Demo 1')
     expect(button(organization, 'Editar atribuição')).toBeDefined()
     expect(assignedNames()).toEqual(firstDriverRows)
     expect(totals()).toEqual(['5/5', '30/30'])
@@ -212,7 +215,7 @@ describe('Organização de rotas', () => {
     expect(document.activeElement?.textContent).toContain('publicada com sucesso')
   })
 
-  it('atualiza os totais da distribuição publicada após cancelamento e exige sessão de motorista', async () => {
+  it('preserva os totais publicados após cancelamento e exige sessão de motorista', async () => {
     const reservation = await seedReservation()
     vi.setSystemTime(openTime)
     const store = useCollegeDistributionsStore()
@@ -230,8 +233,38 @@ describe('Organização de rotas', () => {
     expect(useReservationsStore().cancel(reservation.id)).toBe('cancelled')
     await setMockSession('driver')
     expect(store.getDistribution(date)?.status).toBe('PUBLICADA')
-    expect(totals()).toEqual(['1/1', '0/0'])
-    expect(rows('Motorista de Teste').text()).toContain('0 alunos')
+    expect(totals()).toEqual(['1/1', '1/1'])
+    expect(organization.text()).toContain('requer revalidação')
+    expect(rows('Motorista de Teste').text()).toContain('1 aluno')
+  })
+
+  it('mantém a publicação consultável enquanto as alterações ficam no rascunho', async () => {
+    await seedReservation()
+    vi.setSystemTime(openTime)
+    const { organization, totals } = render()
+    const store = useCollegeDistributionsStore()
+    await assignCollege(organization.get('select'), 'mock-driver-test')
+    expect(store.publish(date)).toBe('published')
+    await nextTick()
+
+    await button(organization, 'Reabrir distribuição')!.trigger('click')
+    await button(dialog(), 'Reabrir distribuição')!.trigger('click')
+    await nextTick()
+
+    const publishedCard = organization.get('[aria-label="Última distribuição publicada"]')
+    expect(publishedCard.text()).toContain('Motorista de Teste')
+    expect(publishedCard.text()).toContain('Faculdade A')
+    expect(publishedCard.text()).toContain('1 aluno')
+    expect(publishedCard.text()).toContain('As alterações do rascunho ficam pendentes até a próxima publicação.')
+    expect(totals()).toEqual(['1/1', '1/1'])
+
+    await organization.get('ul[aria-label="Faculdades de Motorista de Teste"] button').trigger('click')
+    await dialog().get('footer button:first-child').trigger('click')
+    await nextTick()
+
+    expect(organization.text()).toContain('Rascunho em edição')
+    expect(organization.get('[aria-label="Última distribuição publicada"]').text()).toContain('1 aluno')
+    expect(totals()).toEqual(['0/1', '0/1'])
   })
 
   it('revalida o horário ao confirmar e direciona o foco ao erro', async () => {
@@ -424,6 +457,8 @@ describe('Histórico de alterações da distribuição', () => {
 
     const secondDriver = { id: 'other-driver', name: 'Outro Motorista', role: 'driver' as const }
     const thirdDriver = { id: 'route-driver', name: 'Motorista da Rota', role: 'driver' as const }
+    session.user = secondDriver
+    session.user = thirdDriver
     session.user = secondDriver
     const transferTime = new Date('2026-11-16T14:15:00Z')
     vi.setSystemTime(transferTime)

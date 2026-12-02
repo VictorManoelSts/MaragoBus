@@ -2,7 +2,6 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowLeftRight, Building2, Bus } from '@lucide/vue'
 import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseModal, BaseSelect } from '@maragobus/shared'
-import { listMockDrivers } from '@maragobus/shared/auth/mock-drivers'
 import { useCollegeDistributionsStore } from '../stores/college-distributions'
 import { formatTransportDateTime } from '../utils/format-transport-date'
 import DriverDistributionHistory from './DriverDistributionHistory.vue'
@@ -18,15 +17,11 @@ const assigned = computed(() => colleges.value.filter(college => college.driver)
 const studentTotal = (items: typeof colleges.value) => items.reduce((total, item) => total + item.studentCount, 0)
 const countLabel = (count: number, singular: string, plural: string) => `${count} ${count === 1 ? singular : plural}`
 
-const drivers = computed(() => {
-  const current = organization.value.driver
-  if (!current) return []
-  const mockDrivers = import.meta.env.DEV && !import.meta.env.PROD ? listMockDrivers(current.id) : []
-  return [...new Map([...mockDrivers, current].map(driver => [driver.id, driver])).values()]
-})
+const drivers = computed(() => organization.value.eligibleDrivers)
 const options = computed(() => drivers.value.map(driver => ({ value: driver.id, label: driver.name })))
 const routes = computed(() => {
-  const roster = new Map(drivers.value.map(({ id, name }) => [id, { id, name }]))
+  const candidates = organization.value.status === 'PUBLICADA' ? [] : drivers.value
+  const roster = new Map(candidates.map(({ id, name }) => [id, { id, name }]))
   for (const { driver } of assigned.value) {
     if (driver && !roster.has(driver.id)) roster.set(driver.id, driver)
   }
@@ -47,11 +42,14 @@ const message = computed(() => {
   if (status === 'PUBLICADA') return 'A distribuição está publicada e disponível para consulta.'
   return ''
 })
+const publicationColleges = computed(() => organization.value.publication?.colleges ?? [])
 const showDistribution = computed(() => Boolean(organization.value.status) || organization.value.canEdit)
 const showPublish = computed(() => organization.value.driver && organization.value.schedule !== 'no-date' &&
   organization.value.status !== 'PUBLICADA')
 const publicationBlocked = computed(() => showPublish.value && !organization.value.canPublish
-  ? message.value || 'Atribua todas as faculdades com reservas confirmadas para publicar a distribuição.'
+  ? message.value || (organization.value.hasIneligibleAssignments
+    ? 'Revise as atribuições de motoristas sem elegibilidade para publicar a distribuição.'
+    : 'Atribua todas as faculdades com reservas confirmadas para publicar a distribuição.')
   : '')
 const heading = ref<HTMLElement>()
 const unassignedList = ref<HTMLUListElement>()
@@ -159,7 +157,9 @@ async function applyChange(action: 'assign' | 'transfer' | 'remove', college: st
     <div class="flex flex-wrap items-center gap-2">
       <h2 id="driver-route-organization" ref="heading" tabindex="-1" class="text-subtitle text-heading">Organização de rotas</h2>
       <BaseBadge v-if="organization.status" :variant="organization.status === 'PUBLICADA' ? 'success' : 'neutral'">
-        {{ organization.status === 'PUBLICADA' ? 'Publicada' : 'Rascunho' }}
+        {{ organization.status === 'PUBLICADA'
+          ? `Distribuição publicada${organization.publication ? ` · versão ${organization.publication.version}` : ''}`
+          : 'Rascunho em edição' }}
       </BaseBadge>
     </div>
     <BaseCard v-if="message && !publicationBlocked">
@@ -167,6 +167,41 @@ async function applyChange(action: 'assign' | 'transfer' | 'remove', college: st
     </BaseCard>
 
     <div v-if="showDistribution" class="space-y-4">
+      <BaseCard v-if="organization.status === 'RASCUNHO' && organization.publication"
+        aria-label="Última distribuição publicada">
+        <div class="space-y-3">
+          <div>
+            <h3 class="text-body font-semibold text-heading">
+              Última distribuição publicada · versão {{ organization.publication.version }}
+            </h3>
+            <p class="text-helper text-muted">
+              {{ organization.publication.totalStudents }} {{ organization.publication.totalStudents === 1 ? 'aluno' : 'alunos' }} na publicação
+            </p>
+            <p class="mt-1 text-helper text-muted">
+              As alterações do rascunho ficam pendentes até a próxima publicação.
+            </p>
+          </div>
+          <ul aria-label="Faculdades da última publicação" class="divide-y divide-line border-t border-line">
+            <li v-for="college in publicationColleges" :key="college.college" class="flex flex-wrap justify-between gap-2 py-2">
+              <span class="text-body text-heading">{{ college.college }}</span>
+              <span class="text-helper text-muted">
+                {{ college.studentCount }} {{ college.studentCount === 1 ? 'aluno' : 'alunos' }}
+                <template v-if="college.driver"> · {{ college.driver.name }}</template>
+              </span>
+            </li>
+          </ul>
+          <p class="text-helper text-muted">
+            Publicada por {{ organization.publication.author.name }} em
+            <time :datetime="organization.publication.at">{{ formatTransportDateTime(organization.publication.at) }}</time>
+          </p>
+        </div>
+      </BaseCard>
+      <BaseAlert v-if="organization.needsRevalidation" variant="warning">
+        A última publicação está desatualizada e requer revalidação.
+      </BaseAlert>
+      <BaseAlert v-if="organization.hasIneligibleAssignments" variant="warning">
+        Há atribuições para motoristas sem elegibilidade. Corrija o rascunho antes de publicar novamente.
+      </BaseAlert>
       <div class="grid grid-cols-2 gap-3 sm:gap-4" aria-live="polite">
         <BaseCard>
           <dl>
@@ -247,7 +282,7 @@ async function applyChange(action: 'assign' | 'transfer' | 'remove', college: st
           <p v-else class="mt-3 border-t border-line pt-3 text-helper text-muted">Nenhuma faculdade atribuída.</p>
         </BaseCard>
       </div>
-      <p v-if="organization.publication" class="text-helper text-muted">
+      <p v-if="organization.publication && organization.status === 'PUBLICADA'" class="text-helper text-muted">
         Publicada por {{ organization.publication.author.name }} em
         <time :datetime="organization.publication.at">{{ formatTransportDateTime(organization.publication.at) }}</time>
       </p>

@@ -46,10 +46,13 @@ describe('Store de solicitações de advertência', () => {
       studentId: 'aluno-1',
       studentName: 'Aluno aluno-1',
       travelDate: requestDate,
+      occurredAt: requestDate,
+      demoDriver: false,
       driverId: 'motorista-1',
       reason: 'Não aguardou no ponto.',
       createdAt: '2026-11-16T13:59:00.000Z',
       status: 'PENDENTE',
+      possibleDuplicate: false,
     })
     expect(store.ownRequests).toEqual([result.request])
   })
@@ -71,6 +74,17 @@ describe('Store de solicitações de advertência', () => {
     expect(store.ownRequests).toEqual([])
   })
 
+  it('impede envio enquanto a troca obrigatória de senha está pendente', () => {
+    const reservation = confirmReservation('aluno-1')
+    setDriver('motorista-1')
+    useSessionStore().user = {
+      id: 'motorista-1', name: 'Motorista de Teste', role: 'driver', passwordChangeRequired: true,
+    }
+    const store = useWarningRequestsStore()
+    expect(store.driverId).toBeUndefined()
+    expect(store.create(reservation.id, 'Motivo').status).toBe('driver-required')
+  })
+
   it('aceita apenas uma reserva confirmada disponível', () => {
     const reservation = confirmReservation('aluno-1')
     const cancelled = confirmReservation('aluno-2', '2026-11-17')
@@ -85,15 +99,61 @@ describe('Store de solicitações de advertência', () => {
     expect(useWarningRequestsStore().create(reservation.id, 'Motivo').status).toBe('created')
   })
 
-  it('impede duplicidade pendente para a mesma reserva, inclusive por outro motorista', () => {
+  it('aceita solicitações distintas para a mesma reserva', () => {
     const reservation = confirmReservation('aluno-1')
     setDriver('motorista-1')
     const store = useWarningRequestsStore()
     expect(store.create(reservation.id, 'Primeiro motivo').status).toBe('created')
-    expect(store.create(reservation.id, 'Outro motivo').status).toBe('duplicate')
+    expect(store.create(reservation.id, 'Saiu antes do horário combinado').status).toBe('created')
     setDriver('motorista-2', 'Outro motorista')
-    expect(store.create(reservation.id, 'Motivo de outro motorista').status).toBe('duplicate')
-    expect(store.ownRequests).toEqual([])
+    expect(store.create(reservation.id, 'Deixou o ponto antes do embarque').status).toBe('created')
+    setDriver('motorista-1')
+    expect(store.ownRequests).toHaveLength(2)
+    setDriver('motorista-2')
+    expect(store.ownRequests).toHaveLength(1)
+  })
+
+  it('sinaliza descrição semelhante para mesmo aluno e data sem rejeitar a solicitação', () => {
+    const reservation = confirmReservation('aluno-1')
+    setDriver('motorista-1')
+    const store = useWarningRequestsStore()
+    const first = store.create(reservation.id, 'Não aguardou no ponto de embarque')
+    const second = store.create(reservation.id, 'Nao aguardou no ponto de embarque!')
+
+    expect(first.status).toBe('created')
+    expect(second.status).toBe('created')
+    if (first.status !== 'created' || second.status !== 'created') return
+    expect(store.ownRequests.every(request => request.possibleDuplicate)).toBe(true)
+    expect(second.request.possibleDuplicate).toBe(true)
+  })
+
+  it('permite marcar ocorrências em datas diferentes sem sinalizar duplicidade', () => {
+    const reservation = confirmReservation('aluno-1')
+    setDriver('motorista-1')
+    const store = useWarningRequestsStore()
+    const first = store.create(reservation.id, 'Não aguardou no ponto')
+    const second = store.create(reservation.id, 'Não aguardou no ponto', '2026-11-17')
+
+    expect(first.status).toBe('created')
+    expect(second.status).toBe('created')
+    if (first.status !== 'created' || second.status !== 'created') return
+    expect(first.request.possibleDuplicate).toBe(false)
+    expect(second.request.possibleDuplicate).toBe(false)
+    expect(second.request.occurredAt).toBe('2026-11-17')
+  })
+
+  it('exige uma data de ocorrência válida', () => {
+    const reservation = confirmReservation('aluno-1')
+    setDriver('motorista-1')
+    const store = useWarningRequestsStore()
+    expect(store.create(reservation.id, 'Motivo', '2026-02-30').status).toBe('occurrence-date-required')
+    expect(store.create(reservation.id, 'Motivo', '').status).toBe('occurrence-date-required')
+  })
+
+  it('não expõe ações de aprovação ou suspensão ao motorista', () => {
+    const store = useWarningRequestsStore()
+    expect(store).not.toHaveProperty('approve')
+    expect(store).not.toHaveProperty('suspend')
   })
 
   it('isola a consulta por motorista e ordena da criação mais recente para a mais antiga', () => {

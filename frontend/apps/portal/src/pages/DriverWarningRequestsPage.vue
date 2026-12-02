@@ -40,10 +40,15 @@ const filtered = computed(() => store.ownRequests.filter(item => status.value ==
             <h2 class="text-subtitle">{{ item.studentName || 'Nome indisponível' }}</h2>
             <BaseBadge>{{ warningRequestLabels[item.status] }}</BaseBadge>
           </div>
+          <p v-if="item.possibleDuplicate" role="status" class="mt-2 text-helper text-muted">
+            Possível duplicidade sinalizada para análise administrativa.
+          </p>
           <dl class="mt-3 space-y-3">
             <div>
-              <dt class="text-helper text-muted">Data da viagem</dt>
-              <dd><time :datetime="item.travelDate">{{ formatCivilDate(item.travelDate) }}</time></dd>
+              <dt class="text-helper text-muted">Data da ocorrência</dt>
+              <dd><time :datetime="item.occurredAt || item.travelDate">
+                {{ formatCivilDate(item.occurredAt || item.travelDate) }}
+              </time></dd>
             </div>
             <div>
               <dt class="text-helper text-muted">Enviada em (horário de Alagoas)</dt>

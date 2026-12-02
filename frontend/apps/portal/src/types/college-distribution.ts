@@ -10,6 +10,14 @@ export interface CollegeAllocation {
   readonly driver: DistributionDriver | null
 }
 
+export interface DistributionPublication {
+  readonly version: number
+  readonly author: DistributionDriver
+  readonly at: string
+  readonly colleges: readonly CollegeAllocation[]
+  readonly totalStudents: number
+}
+
 export type DistributionChange = Readonly<{
   author: DistributionDriver
   at: string

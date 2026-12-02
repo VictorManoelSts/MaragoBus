@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { formatCivilDate } from '../utils/format-transport-date'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Building2, ChevronDown, ChevronRight, UserRound } from '@lucide/vue'
@@ -36,10 +35,14 @@ const colleges = computed(() => {
 })
 
 const warningReason = ref('')
+const warningOccurredAt = ref('')
 const reasonError = ref(false)
+const occurrenceDateError = ref(false)
 const warningError = ref('')
 const warningSent = ref(false)
+const warningSentWithDuplicate = ref(false)
 const reasonInput = ref<HTMLTextAreaElement>()
+const occurrenceDateInput = ref<HTMLInputElement>()
 const errorFeedback = ref<HTMLElement>()
 const successFeedback = ref<HTMLElement>()
 const pageHeading = ref<HTMLElement>()
@@ -47,7 +50,9 @@ const pageHeading = ref<HTMLElement>()
 function closeWarning() {
   warningOpen.value = false
   warningReason.value = ''
+  warningOccurredAt.value = ''
   reasonError.value = false
+  occurrenceDateError.value = false
   warningError.value = ''
 }
 
@@ -65,14 +70,17 @@ async function openWarning(event: MouseEvent) {
   if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
   warningOpen.value = true
   warningSent.value = false
+  warningSentWithDuplicate.value = false
+  warningOccurredAt.value = date.value
   await nextTick()
   reasonInput.value?.focus()
 }
 
 async function submitWarning() {
   if (!warningTarget.value) return
-  const result = warningRequests.create(warningTarget.value.id, warningReason.value)
+  const result = warningRequests.create(warningTarget.value.id, warningReason.value, warningOccurredAt.value)
   if (result.status === 'created') {
+    warningSentWithDuplicate.value = result.request.possibleDuplicate
     closeWarning()
     await nextTick()
     closeStudent()
@@ -84,11 +92,15 @@ async function submitWarning() {
     warningError.value = ''
     await nextTick()
     reasonInput.value?.focus()
+  } else if (result.status === 'occurrence-date-required') {
+    occurrenceDateError.value = true
+    warningError.value = ''
+    await nextTick()
+    occurrenceDateInput.value?.focus()
   } else {
     reasonError.value = false
-    warningError.value = result.status === 'duplicate'
-      ? 'Já existe uma solicitação pendente ou aprovada para esta reserva.'
-      : 'Esta reserva não está disponível para solicitação.'
+    occurrenceDateError.value = false
+    warningError.value = 'Esta reserva não está disponível para solicitação.'
     await nextTick()
     errorFeedback.value?.focus()
   }
@@ -115,7 +127,10 @@ watch(() => warningRequests.driverId, () => {
     </header>
 
     <BaseAlert v-if="warningSent" variant="success">
-      <p ref="successFeedback" tabindex="-1">Solicitação de advertência enviada. Situação inicial: Pendente.</p>
+      <p ref="successFeedback" tabindex="-1">
+        Solicitação de advertência enviada. Situação inicial: Pendente.
+        <template v-if="warningSentWithDuplicate"> Possível duplicidade sinalizada para análise administrativa.</template>
+      </p>
       <RouterLink :to="{ name: 'driver-warning-requests' }" class="underline">Consultar minhas solicitações</RouterLink>
     </BaseAlert>
 
@@ -195,11 +210,17 @@ watch(() => warningRequests.driverId, () => {
       <form v-if="warningTarget" id="driver-warning-form" class="space-y-4" novalidate @submit.prevent="submitWarning">
         <dl class="space-y-2 wrap-anywhere">
           <div><dt class="text-helper text-muted">Aluno</dt><dd>{{ warningTarget.studentName || 'Nome indisponível' }}</dd></div>
-          <div>
-            <dt class="text-helper text-muted">Data da viagem</dt>
-            <dd><time :datetime="date">{{ formatCivilDate(date) }}</time></dd>
-          </div>
         </dl>
+        <div class="mb-field">
+          <label for="driver-warning-occurrence-date" class="mb-label">Data da ocorrência</label>
+          <input id="driver-warning-occurrence-date" ref="occurrenceDateInput" v-model="warningOccurredAt"
+            class="mb-control" type="date" required :aria-invalid="occurrenceDateError || undefined"
+            :aria-describedby="occurrenceDateError ? 'driver-warning-occurrence-date-error' : undefined"
+            @input="occurrenceDateError = false" />
+          <p v-if="occurrenceDateError" id="driver-warning-occurrence-date-error" class="mb-error" role="alert">
+            Informe uma data válida para a ocorrência.
+          </p>
+        </div>
         <div class="mb-field">
           <label for="driver-warning-reason" class="mb-label">Motivo</label>
           <textarea id="driver-warning-reason" ref="reasonInput" v-model="warningReason"
