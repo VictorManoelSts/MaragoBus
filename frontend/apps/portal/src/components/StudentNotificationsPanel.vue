@@ -66,7 +66,11 @@ onUnmounted(() => {
 })
 
 watch(() => route.path, () => close(false))
-watch(() => session.user?.id, () => close(root.value?.contains(document.activeElement) === true))
+watch(
+  [() => session.user?.id, () => session.user?.role, () => session.pending],
+  () => close(root.value?.contains(document.activeElement) === true),
+  { flush: 'sync' },
+)
 
 async function focusAfterRemoval(trigger: EventTarget | null, destination?: HTMLElement) {
   await nextTick()
