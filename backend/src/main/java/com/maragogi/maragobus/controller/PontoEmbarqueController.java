@@ -6,6 +6,9 @@ import com.maragogi.maragobus.dto.pontoembarque.PontoEmbarqueResponse;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.service.PontoEmbarqueService;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -32,6 +35,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import java.sql.SQLException;
 import java.util.UUID;
 
+@Tag(name = "Pontos de embarque")
 @RestController
 @RequestMapping("/api/pontos-embarque")
 public class PontoEmbarqueController {
@@ -42,6 +46,8 @@ public class PontoEmbarqueController {
     }
 
     @PostMapping
+    @ApiResponse(responseCode = "201", description = "Recurso criado", useReturnTypeSchema = true,
+            headers = @Header(name = "Location", description = "URI do recurso criado"))
     public ResponseEntity<PontoEmbarqueResponse> cadastrar(@Valid @RequestBody CadastroPontoEmbarqueRequest dados) {
         PontoEmbarqueResponse ponto = pontoEmbarqueService.cadastrar(dados);
         var localizacao = ServletUriComponentsBuilder.fromCurrentRequestUri()

@@ -5,6 +5,8 @@ import com.maragogi.maragobus.dto.usuario.SessaoUsuarioResponse;
 import com.maragogi.maragobus.security.AutenticacaoService;
 import com.maragogi.maragobus.security.AutenticacaoService.IdentidadeSessao;
 import com.maragogi.maragobus.security.AutenticacaoService.Tokens;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -14,6 +16,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "Autenticação e conta")
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
@@ -41,6 +44,7 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
+    @ApiResponse(responseCode = "204", description = "Operação concluída sem corpo de resposta")
     public ResponseEntity<Void> logout(Authentication autenticado) {
         var identidade = (IdentidadeSessao) autenticado.getDetails();
         autenticacao.logout(identidade.usuarioId(), identidade.sessaoId());
@@ -48,12 +52,14 @@ public class AuthController {
     }
 
     @PostMapping(value = "/alterar-senha", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ApiResponse(responseCode = "204", description = "Operação concluída sem corpo de resposta")
     public ResponseEntity<Void> alterarSenha(Authentication autenticado, @Valid @RequestBody AlteracaoSenhaRequest dados) {
         autenticacao.alterarSenhaObrigatoria((IdentidadeSessao) autenticado.getDetails(), dados);
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/logout-all")
+    @ApiResponse(responseCode = "204", description = "Operação concluída sem corpo de resposta")
     public ResponseEntity<Void> logoutAll(Authentication autenticado) {
         var identidade = (IdentidadeSessao) autenticado.getDetails();
         autenticacao.logoutAll(identidade.usuarioId());

@@ -5,6 +5,7 @@ import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.AvisoAdministrativoService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.web.PagedModel;
@@ -20,6 +21,7 @@ import java.util.UUID;
 
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
+@Tag(name = "Avisos")
 @RestController
 @Validated
 @RequestMapping("/api/avisos")

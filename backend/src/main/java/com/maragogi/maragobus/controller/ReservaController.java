@@ -9,6 +9,7 @@ import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.exception.ReservaDeOutroAlunoException;
 import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.ReservaService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -29,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
+@Tag(name = "Reservas")
 @RestController
 @RequestMapping("/api/reservas")
 public class ReservaController {

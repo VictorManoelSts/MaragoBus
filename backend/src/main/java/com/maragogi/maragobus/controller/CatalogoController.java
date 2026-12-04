@@ -3,6 +3,7 @@ package com.maragogi.maragobus.controller;
 import com.maragogi.maragobus.dto.catalogo.CursoOfertadoCatalogoResponse;
 import com.maragogi.maragobus.dto.catalogo.PontoEmbarqueCatalogoResponse;
 import com.maragogi.maragobus.service.CatalogoService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
+@Tag(name = "Catálogo")
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/catalogo")

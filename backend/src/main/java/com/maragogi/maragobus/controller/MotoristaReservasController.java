@@ -6,6 +6,7 @@ import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.security.MotoristaAutenticado;
 import com.maragogi.maragobus.service.ConsultaReservasMotoristaService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.data.web.PagedModel;
@@ -24,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.util.UUID;
 
+@Tag(name = "Reservas")
 @RestController
 @Validated
 @RequestMapping("/api/motorista/reservas")

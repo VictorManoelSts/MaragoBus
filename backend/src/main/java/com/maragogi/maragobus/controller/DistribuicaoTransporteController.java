@@ -6,6 +6,7 @@ import com.maragogi.maragobus.dto.distribuicao.PublicarDistribuicaoRequest;
 import com.maragogi.maragobus.dto.distribuicao.SalvarDistribuicaoRequest;
 import com.maragogi.maragobus.security.MotoristaAutenticado;
 import com.maragogi.maragobus.service.DistribuicaoTransporteService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 
+@Tag(name = "Distribuição de transporte")
 @RestController
 @Validated
 @RequestMapping("/api/motorista/distribuicoes")

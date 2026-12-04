@@ -4,6 +4,7 @@ import com.maragogi.maragobus.dto.distribuicao.DistribuicaoTransporteResponse;
 import com.maragogi.maragobus.dto.distribuicao.HistoricoDistribuicaoResponse;
 import com.maragogi.maragobus.security.AdministradorAutenticado;
 import com.maragogi.maragobus.service.DistribuicaoTransporteService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +24,7 @@ import java.time.LocalDate;
  * Consulta somente leitura da distribuição para ADMIN (spec v1.1, §10.1: "ADMIN consulta, mas não atribui").
  * Não há rotas de escrita aqui: edição, publicação e reabertura ficam exclusivas do MOTORISTA.
  */
+@Tag(name = "Distribuição de transporte")
 @RestController
 @Validated
 @RequestMapping("/api/admin/distribuicoes")

@@ -8,6 +8,9 @@ import com.maragogi.maragobus.enums.EstadoDataSemFuncionamento;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.service.DataSemFuncionamentoService;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -33,6 +36,7 @@ import java.util.UUID;
 
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
+@Tag(name = "Calendário")
 @RestController
 @RequestMapping(DataSemFuncionamentoController.ROTA)
 public class DataSemFuncionamentoController {
@@ -46,6 +50,8 @@ public class DataSemFuncionamentoController {
     }
 
     @PostMapping
+    @ApiResponse(responseCode = "201", description = "Recurso criado", useReturnTypeSchema = true,
+            headers = @Header(name = "Location", description = "URI do recurso criado"))
     public ResponseEntity<DataSemFuncionamentoResponse> cadastrar(
             Authentication autenticacao,
             @Valid @RequestBody CadastroDataSemFuncionamentoRequest dados) {

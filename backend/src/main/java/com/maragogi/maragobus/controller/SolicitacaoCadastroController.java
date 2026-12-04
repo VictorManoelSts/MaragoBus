@@ -8,6 +8,7 @@ import com.maragogi.maragobus.dto.cadastro.SolicitacaoCadastroResponse;
 import com.maragogi.maragobus.enums.StatusSolicitacaoCadastro;
 import com.maragogi.maragobus.exception.GlobalExceptionHandler;
 import com.maragogi.maragobus.service.SolicitacaoCadastroService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -22,6 +23,7 @@ import java.util.UUID;
 
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
+@Tag(name = "Solicitações de cadastro")
 @RestController
 @RequestMapping("/api/solicitacoes-cadastro")
 @RequiredArgsConstructor

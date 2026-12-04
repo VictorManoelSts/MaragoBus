@@ -5,6 +5,7 @@ import com.maragogi.maragobus.dto.suspensao.SuspensaoResponse;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.service.SuspensaoService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.data.domain.Page;
@@ -25,6 +26,7 @@ import java.util.UUID;
 
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
+@Tag(name = "Advertências e suspensões")
 @RestController
 @RequestMapping("/api/suspensoes")
 public class SuspensaoController {

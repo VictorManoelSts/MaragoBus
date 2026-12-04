@@ -5,6 +5,9 @@ import com.maragogi.maragobus.dto.cursoofertado.CursoOfertadoResponse;
 import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.service.CursoOfertadoService;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -31,6 +34,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import java.sql.SQLException;
 import java.util.UUID;
 
+@Tag(name = "Cursos e faculdades")
 @RestController
 @RequestMapping("/api/cursos-ofertados")
 public class CursoOfertadoController {
@@ -41,6 +45,8 @@ public class CursoOfertadoController {
     }
 
     @PostMapping
+    @ApiResponse(responseCode = "201", description = "Recurso criado", useReturnTypeSchema = true,
+            headers = @Header(name = "Location", description = "URI do recurso criado"))
     public ResponseEntity<CursoOfertadoResponse> cadastrar(@Valid @RequestBody CadastroCursoOfertadoRequest dados) {
         CursoOfertadoResponse oferta = cursoOfertadoService.cadastrar(dados);
         var localizacao = ServletUriComponentsBuilder.fromCurrentRequestUri()

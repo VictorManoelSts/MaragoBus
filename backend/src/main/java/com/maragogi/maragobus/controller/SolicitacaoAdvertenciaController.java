@@ -12,6 +12,7 @@ import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.security.MotoristaAutenticado;
 import com.maragogi.maragobus.service.AnaliseSolicitacaoAdvertenciaService;
 import com.maragogi.maragobus.service.SolicitacaoAdvertenciaService;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -34,6 +35,7 @@ import java.util.UUID;
 
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
+@Tag(name = "Advertências e suspensões")
 @RestController
 @RequestMapping("/api/solicitacoes-advertencia")
 public class SolicitacaoAdvertenciaController {

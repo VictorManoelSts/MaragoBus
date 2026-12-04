@@ -30,6 +30,15 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 @EnableConfigurationProperties(CorsProperties.class)
 public class CorsConfig {
 
+    static final String[] POSTS_PUBLICOS = {
+            "/api/auth/login", "/api/auth/refresh", "/api/solicitacoes-cadastro",
+            "/api/solicitacoes-cadastro/verificar-email", "/api/solicitacoes-cadastro/reemitir-verificacao",
+            "/api/auth/recuperacao-senha", "/api/auth/recuperacao-senha/confirmacao",
+            "/api/auth/verificacao-email/confirmacao", "/api/auth/alteracao-email/confirmacao",
+            "/api/auth/ativacao/confirmacao"
+    };
+    static final String CURSOS_PUBLICOS = "/api/catalogo/cursos-ofertados";
+
     private final CorsProperties corsProperties;
 
     public CorsConfig(CorsProperties corsProperties) {
@@ -60,12 +69,8 @@ public class CorsConfig {
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(naoAutenticado)
                         .accessDeniedHandler(acessoNegado))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/solicitacoes-cadastro",
-                                "/api/solicitacoes-cadastro/verificar-email", "/api/solicitacoes-cadastro/reemitir-verificacao",
-                                "/api/auth/recuperacao-senha", "/api/auth/recuperacao-senha/confirmacao",
-                                "/api/auth/verificacao-email/confirmacao", "/api/auth/alteracao-email/confirmacao",
-                                "/api/auth/ativacao/confirmacao").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/catalogo/cursos-ofertados")
+                        .requestMatchers(HttpMethod.POST, POSTS_PUBLICOS).permitAll()
+                        .requestMatchers(HttpMethod.GET, CURSOS_PUBLICOS)
                         .access(AuthorizationManagers.anyOf(AuthenticatedAuthorizationManager.anonymous(),
                                 AuthorityAuthorizationManager.hasRole("ALUNO")))
                         .requestMatchers(HttpMethod.GET, "/api/catalogo/pontos-embarque").hasRole("ALUNO")

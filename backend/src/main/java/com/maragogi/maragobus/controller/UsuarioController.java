@@ -7,6 +7,9 @@ import com.maragogi.maragobus.exception.RecursoNaoEncontradoException;
 import com.maragogi.maragobus.exception.RegraNegocioException;
 import com.maragogi.maragobus.security.AlunoAutenticado;
 import com.maragogi.maragobus.service.GestaoUsuariosService;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -27,6 +30,7 @@ import java.util.UUID;
 
 import static com.maragogi.maragobus.security.AdministradorAutenticado.adminId;
 
+@Tag(name = "Usuários")
 @RestController
 @RequestMapping("/api")
 public class UsuarioController {
@@ -37,6 +41,8 @@ public class UsuarioController {
     }
 
     @PostMapping("/usuarios")
+    @ApiResponse(responseCode = "201", description = "Recurso criado", useReturnTypeSchema = true,
+            headers = @Header(name = "Location", description = "URI do recurso criado"))
     public ResponseEntity<UsuarioDetalheResponse> cadastrar(Authentication autenticacao,
                                                             @Valid @RequestBody CadastroUsuarioAdminRequest dados) {
         var usuario = gestao.cadastrar(adminId(autenticacao), dados);
