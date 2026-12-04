@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(properties = "maragobus.eventos-reserva.instalar-gatilho=true")
 @Import({PostgresTestConfiguration.class, DataSemFuncionamentoIntegrationTest.RelogioFixo.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class DataSemFuncionamentoIntegrationTest {

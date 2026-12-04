@@ -18,6 +18,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -27,6 +30,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -34,6 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import javax.sql.DataSource;
+import java.sql.SQLException;
 import java.time.*;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -42,8 +47,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
 
-@SpringBootTest
+@SpringBootTest(properties = "maragobus.eventos-reserva.instalar-gatilho=true")
 @Import({PostgresTestConfiguration.class, EventoReservaIntegrationTest.RelogioFixo.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class EventoReservaIntegrationTest {
@@ -106,7 +113,9 @@ class EventoReservaIntegrationTest {
     @Autowired PlatformTransactionManager manager;
     @Autowired DataSource dataSource;
     @Autowired PostgreSQLContainer postgres;
-    @Autowired JdbcTemplate jdbc;
+    @MockitoSpyBean JdbcTemplate jdbc;
+    @Autowired ApplicationArguments argumentos;
+    @Autowired @Qualifier("garantirImutabilidadeEventosReserva") ApplicationRunner runnerImutabilidade;
 
     private TransactionTemplate transacao;
     private UUID adminId;
@@ -175,6 +184,31 @@ class EventoReservaIntegrationTest {
         pontos.deleteAllInBatch();
         cursos.deleteAllInBatch();
         faculdades.deleteAllInBatch();
+    }
+
+    @Test
+    void deveRestaurarGatilhoOriginalAoFalharNaRecriacao() {
+        String consultarOid = """
+                select oid::bigint from pg_trigger
+                where tgrelid = 'eventos_reserva'::regclass
+                  and tgname = 'trg_eventos_reserva_imutavel'
+                """;
+        Long gatilhoOriginal = jdbc.queryForObject(consultarOid, Long.class);
+        doAnswer(invocacao -> {
+            assertTrue(jdbc.queryForList(consultarOid, Long.class).isEmpty());
+            jdbc.execute("""
+                    create trigger trg_eventos_reserva_imutavel
+                    before update or delete on eventos_reserva
+                    for each row execute function funcao_inexistente_para_teste()
+                    """);
+            return null;
+        }).when(jdbc).execute(argThat((String sql) -> sql != null
+                && sql.startsWith("create trigger trg_eventos_reserva_imutavel")
+                && sql.contains("execute function impedir_mutacao_eventos_reserva()")));
+
+        var falha = assertThrows(DataAccessException.class, () -> runnerImutabilidade.run(argumentos));
+        assertEquals("42883", ((SQLException) falha.getMostSpecificCause()).getSQLState());
+        assertEquals(gatilhoOriginal, jdbc.queryForObject(consultarOid, Long.class));
     }
 
     @Test
