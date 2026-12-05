@@ -65,7 +65,7 @@ Listagens usam `page` a partir de 0 e devolvem `content` e metadados em `page`. 
 | `docs/` e `docs/postman/` | Guia de instalação, contratos e arquivos Postman da entrega. |
 | `Dockerfile` e `../docker-compose.yaml` | Imagem da API e ambiente integrado. |
 
-## Instalação
+## Instalação com Docker Compose
 
 ### 1. Preparar e clonar
 
@@ -81,11 +81,11 @@ docker compose version
 docker info
 ```
 
-Execute os demais comandos deste README a partir de `backend`. Inicie o Docker se `docker info` indicar que o daemon está indisponível.
+O procedimento principal usa o [Compose definitivo](../docker-compose.yaml) na raiz do clone, com projeto `docker-compose` e API em `http://127.0.0.1:18083`. Execute os demais comandos deste README a partir de `backend`. Inicie o Docker se `docker info` indicar que o daemon está indisponível.
 
 ### 2. Gerar o ambiente local
 
-Use o [`.env.example`](.env.example) como modelo para gerar `backend/.env`. Os três segredos são obrigatórios e gerados independentemente. Se já houver um `.env` associado ao volume, reutilize-o. O Git ignora o `.env` e o procedimento só precisa do modelo do clone.
+Use o [`.env.example`](.env.example) como modelo para gerar `backend/.env`. Os três segredos são obrigatórios e gerados independentemente. Se já houver um volume inicializado, reutilize o `.env` correspondente. O PostgreSQL registra a senha do usuário no volume na primeira inicialização. Editar o `.env` depois disso não altera a senha do banco. O Git ignora o `.env` e o procedimento só precisa do modelo do clone.
 
 **Windows PowerShell**
 
@@ -128,7 +128,7 @@ try {
 )
 ```
 
-### 3. Compilar e subir o PostgreSQL
+### 3. Compilar, construir a imagem e subir o PostgreSQL
 
 No Windows PowerShell, execute `.\mvnw.cmd -DskipTests clean package`. No Linux/macOS, execute `./mvnw -DskipTests clean package`. O [Dockerfile](Dockerfile) copia o JAR resultante de `target/maragobus-0.0.1-SNAPSHOT.jar`.
 
@@ -142,23 +142,19 @@ O [Compose definitivo](../docker-compose.yaml) mantém o PostgreSQL 15 na rede i
 
 ### 4. Criar o primeiro ADMIN e iniciar a API
 
-Em uma primeira instalação, escolha nome, CPF válido de 11 dígitos, e-mail, endereço, telefone de 10 ou 11 dígitos e senha inicial de 8 caracteres a 72 bytes em UTF-8. Prepare uma senha definitiva diferente. O [procedimento de bootstrap](docs/GUIA_BACKEND.md#4-criar-o-primeiro-admin) fornece os comandos de PowerShell e Bash para preencher esses dados na sessão do terminal e iniciar a API temporariamente com o bootstrap habilitado.
+Se o banco ainda não tem ADMIN, siga o [bootstrap no Docker Compose](docs/BOOTSTRAP_ADMIN.md#provisionar-no-docker-compose). O procedimento sobe a API temporária, verifica a saúde, encerra o contêiner com o bootstrap habilitado e inicia a API normal para o primeiro login e a troca da senha inicial.
 
-1. Com a API temporária em execução, abra <http://127.0.0.1:18083/actuator/health> e aguarde HTTP `200` com `status: UP`. Se a inicialização falhar, confira as mensagens do bootstrap no terminal.
-2. Encerre a API temporária com **Ctrl+C** e feche o terminal usado no bootstrap. Em outro terminal aberto em `backend`, inicie a API normal, com bootstrap desligado:
+Se o banco já tem ADMIN, inicie a API normal e entre com a senha vigente.
 
-   ```text
-   docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml up -d --wait
-   docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml ps
-   ```
+```text
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml up -d --wait
+```
 
-3. Confira novamente a saúde e importe o Postman conforme a seção seguinte. Na API normal, envie **01.01** para confirmar o primeiro login com a senha inicial. Em seguida, envie **01.02–01.04** para verificar a sessão com troca obrigatória, conferir o bloqueio administrativo e trocar a senha. Envie **01.05–01.06** para entrar com a senha definitiva e confirmar que a sessão está liberada.
-
-Em uma instalação já inicializada, suba normalmente com `up -d --wait` e entre com a senha definitiva.
+Confirme HTTP `200` com `status: UP` em <http://127.0.0.1:18083/actuator/health>. Consulte o [diagnóstico de instalação](docs/GUIA_BACKEND.md#diagnosticar-a-instalação) se houver falha. Para executar fora de contêiner, consulte a [alternativa local com Maven](docs/GUIA_BACKEND.md#alternativa-de-execução-local-com-maven).
 
 ## Swagger e Postman
 
-Abra o [Swagger UI](http://127.0.0.1:18083/swagger-ui/index.html). No Postman Desktop, use **Import** para carregar a [coleção guiada](docs/postman/docker-compose.postman_collection.json) e o [ambiente docker-compose](docs/postman/docker-compose.postman_environment.json). Selecione **docker-compose**, mantenha `baseUrl` como `http://127.0.0.1:18083` e preencha localmente os CPFs e senhas dos três perfis, incluindo `senhaAdminInicial` durante o bootstrap. Envie **00.01** para conferir a saúde da API.
+Abra o [Swagger UI](http://127.0.0.1:18083/swagger-ui/index.html). No Postman Desktop, use **Import** para carregar a [coleção guiada](docs/postman/docker-compose.postman_collection.json) e o [ambiente docker-compose](docs/postman/docker-compose.postman_environment.json). Selecione **docker-compose**, mantenha `baseUrl` como `http://127.0.0.1:18083` e preencha localmente os CPFs e senhas dos três perfis, incluindo `senhaAdminInicial` para o primeiro login na API normal. Envie **00.01** para conferir a saúde da API.
 
 ### Demonstração
 
@@ -246,7 +242,7 @@ Exemplos de contribuições identificadas no histórico do backend pelos nomes e
 ## Documentação complementar
 
 - [Contratos HTTP e exemplos](docs/API_BACKEND.md) · [Especificação técnica e funcional v1.2](docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md)
-- [Bootstrap ADMIN no Compose](docs/GUIA_BACKEND.md#4-criar-o-primeiro-admin) · [Runbook de migração de bancos legados](docs/MIGRACAO_BANCO_LEGADO.md)
+- [Bootstrap ADMIN no Compose](docs/BOOTSTRAP_ADMIN.md#provisionar-no-docker-compose) · [Runbook de migração de bancos legados](docs/MIGRACAO_BANCO_LEGADO.md)
 - [Ações de conta](docs/ACOES_DE_CONTA.md) · [Cadastro público e reemissão](docs/API_BACKEND.md#cadastro-público) · [Outbox](docs/RUNBOOK_EMAIL_OUTBOX.md)
 
 ### Documentos históricos
