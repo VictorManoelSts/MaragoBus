@@ -4,12 +4,14 @@
 
 Adotar o Flyway em bancos criados com Hibernate `ddl-auto=update` e atualizar bancos já versionados. O procedimento operacional depende de backup restaurado, comparação do esquema e ensaio da cadeia na cópia. O ambiente de referência atual usa **PostgreSQL 15**, conforme o [Compose principal](../../docker-compose.yaml). O ensaio histórico da V1_1 usou **PostgreSQL 16**, esquema reduzido e dados sintéticos. Os resultados desse ensaio constam ao fim do guia. A execução no banco da equipe continua sem comprovação nas fontes.
 
+Para uma **primeira instalação com volume vazio**, siga a [instalação do backend](../README.md#instalação). A API aplica as migrations automaticamente desde a V1_0. O inventário, os backups e as decisões de baseline deste runbook se destinam a bancos preexistentes.
+
 ## Pré-requisitos
 
 - Tenha autorização, janela de manutenção, responsáveis pela aplicação e pelo banco, espaço para dump e restauração, e um destino isolado com PostgreSQL compatível para o ensaio. Use ferramentas cliente compatíveis com as versões de origem e destino. Ensaiar na mesma versão principal do alvo é parte da validação.
 - Identifique o artefato a implantar e registre o SHA (`git rev-parse HEAD`). Confira URL JDBC efetiva, servidor, porta, banco, usuário, schema, perfis e sobrescritas do datasource e do Flyway. Os scripts de apoio pressupõem as tabelas em `public` e resolução dos nomes sem qualificação nesse mesmo schema.
 - Garanta que a conta de migração tenha os privilégios e a titularidade necessários para alterar objetos existentes e criar os novos. Reserve acesso de restauração e mapeie owners, roles, grants e extensões.
-- Configure `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` a partir de `.env.example` na raiz, quando usar o setup local. A URL JDBC é configurada separadamente (`SPRING_DATASOURCE_URL`), com padrão `jdbc:postgresql://localhost:5432/maragobus`. Defina `JWT_SECRET_BASE64` para inicializar o backend. Em ensaio local, gere uma chave exclusiva na sessão PowerShell que iniciará a aplicação.
+- Se o destino verificado estiver no Compose definitivo, use a configuração do [`backend/.env.example`](../.env.example) conforme o [README](../README.md#2-gerar-o-ambiente-local). O Compose configura o banco e o usuário como `maragobus` e a URL JDBC interna como `jdbc:postgresql://postgres:5432/maragobus`. Para um ensaio com a API local em um destino isolado, configure a URL JDBC desse destino em `SPRING_DATASOURCE_URL` e gere uma chave `JWT_SECRET_BASE64` exclusiva na sessão que iniciará a API.
 
   ```powershell
   $bytesJwtEnsaio = New-Object byte[] 32
@@ -51,7 +53,7 @@ A seção 1 da pré-checagem identifica ausência, presença parcial ou presenç
 
 Faça um primeiro backup para ensaio. Na janela final, pare o backend e os demais escritores, confirme a identidade da origem e repita o inventário e o backup para capturar o estado final antes de qualquer saneamento ou migração. Dimensione a janela para restaurar e validar o banco. Preserve também a configuração do ambiente e a versão anterior do backend.
 
-Use `pg_dump -Fc -f`, confira o código de saída e preserve uma cópia protegida fora do banco e do Git. Em Docker, grave no container e transfira com `docker cp`. Evite redirecionamento binário com `>` no PowerShell. Use credenciais por canal seguro.
+Use `pg_dump -Fc -f`, confira o código de saída e preserve uma cópia protegida fora do banco e do Git. Se a origem verificada for o serviço `postgres` do Compose, execute `pg_dump` com `docker compose exec -T postgres`, grave o dump no contêiner e transfira com `docker compose cp postgres:/caminho/do/dump ./arquivo.dump`. Em ambos os casos, use o mesmo projeto e os mesmos argumentos de Compose do exemplo da próxima seção. Evite redirecionamento binário com `>` no PowerShell. Use credenciais por canal seguro.
 
 ```text
 pg_dump -h <host-origem> -U <usuario> -d <banco-origem> -Fc -f <arquivo.dump>
@@ -72,10 +74,17 @@ Compare também solicitações por status, reservas, eventos e outros dados crí
 
 ## Pré-checagens de integridade
 
-Execute a partir de `backend`, com cliente `psql` apontado para o destino verificado. No Compose principal, o container é `postgres-maragobus`. Se usar o cliente do container, copie os scripts com `docker cp` para um caminho disponível no container antes de executar `psql`. Nos exemplos abaixo, os caminhos são locais ao cliente.
+Execute a partir de `backend`, com o cliente `psql` apontado para o destino verificado. Use o comando abaixo quando o cliente tiver acesso ao banco pela rede e o script estiver disponível no sistema de arquivos local.
 
 ```text
 psql -X -v ON_ERROR_STOP=1 -h <host> -U <usuario> -d <banco> -f scripts/migracao-v1-1/01-pre-checagem.sql
+```
+
+Se o destino verificado for o banco `maragobus` do Compose definitivo, execute os comandos a seguir a partir de `backend`. O primeiro copia a pré-checagem para o serviço `postgres` e o segundo usa o cliente do próprio serviço:
+
+```text
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml cp scripts/migracao-v1-1/01-pre-checagem.sql postgres:/tmp/01-pre-checagem.sql
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml exec -T postgres psql -X -v ON_ERROR_STOP=1 -U maragobus -d maragobus -f /tmp/01-pre-checagem.sql
 ```
 
 Guarde a saída e confira o status do processo. A [pré-checagem](../scripts/migracao-v1-1/01-pre-checagem.sql) é de leitura e usa metacomandos do `psql`. Ela inclui histórico, totais de usuários, solicitações por status, advertências e suspensões por duração, além do inventário por aluno. A seção 5 lista origens de suspensão sem aprovação, ciclos com saldo fora de 0 a 2 e advertências aprovadas sem data de análise. A seção 6 contém a consulta integral do runbook antigo, reproduzida aqui por ser um bloqueio da V1_5.

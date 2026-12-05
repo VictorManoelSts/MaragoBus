@@ -1,4 +1,4 @@
-param([ValidateRange(1024, 65535)][int] $ApiPort = 18081, [switch] $AcoesConta)
+param([ValidateRange(1024, 65535)][int] $ApiPort = 18084, [switch] $AcoesConta)
 
 $ErrorActionPreference = 'Stop'
 $backend = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path

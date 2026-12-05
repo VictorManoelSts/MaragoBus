@@ -1,17 +1,58 @@
-﻿version: '3.8'
+name: docker-compose
 
 services:
   postgres:
     image: postgres:15
-    container_name: postgres-maragobus
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: maragobus
+      POSTGRES_USER: maragobus
+      POSTGRES_PASSWORD: ${MARAGOBUS_POSTGRES_PASSWORD:?Configure backend/.env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - banco
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: "8080"
+      SPRING_PROFILES_ACTIVE: curso-local,swagger-local
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/maragobus
+      POSTGRES_USER: maragobus
+      POSTGRES_PASSWORD: ${MARAGOBUS_POSTGRES_PASSWORD:?Configure backend/.env}
+      JWT_SECRET_BASE64: ${MARAGOBUS_JWT_SECRET_BASE64:?Configure backend/.env}
+      ACOES_CONTA_CHAVE_BASE64: ${MARAGOBUS_ACOES_CONTA_CHAVE_BASE64:?Configure backend/.env}
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: "false"
+      SPRING_FLYWAY_ENABLED: "true"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      MARAGOBUS_BOOTSTRAP_ADMIN_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${MARAGOBUS_API_PORT:-18083}:8080"
+    networks:
+      - banco
+      - acesso
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+networks:
+  banco:
+    internal: true
+  acesso:
 
 volumes:
   postgres_data:

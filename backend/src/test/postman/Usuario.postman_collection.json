@@ -6,7 +6,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://127.0.0.1:18080"
+      "value": "http://127.0.0.1:18084"
     },
     {
       "key": "sessionId",

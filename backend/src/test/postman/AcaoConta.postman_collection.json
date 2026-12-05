@@ -6,7 +6,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://127.0.0.1:18081"
+      "value": "http://127.0.0.1:18084"
     },
     {
       "key": "acesso",
@@ -564,7 +564,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"token\":\"{{tokenAcao}}\"}"
+              "raw": "{\"token\":\"{{tokenAcao}}\",\"novaSenha\":\"AtivacaoFicticia18084!\"}"
             },
             "url": "{{baseUrl}}/api/auth/ativacao/confirmacao"
           }
@@ -593,7 +593,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\"cpf\":\"11144477735\",\"senha\":\"SenhaFicticia89!\"}"
+              "raw": "{\"cpf\":\"11144477735\",\"senha\":\"AtivacaoFicticia18084!\"}"
             },
             "url": "{{baseUrl}}/api/auth/login"
           }

@@ -2,7 +2,7 @@
   "info": {
     "name": "MaragoBus - Datas sem funcionamento",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Use o perfil curso-local em 127.0.0.1:18080 com PostgreSQL descartavel e dados ficticios. A pasta Administracao requer uma sessao legitima com ROLE_ADMIN, principal UUID de administrador ativo e o token CSRF da sessao. A autenticacao padrao atual nao fornece esse principal."
+    "description": "Use o perfil curso-local em 127.0.0.1:18084 com PostgreSQL descartavel e dados ficticios. A pasta Administracao requer uma sessao legitima com ROLE_ADMIN, principal UUID de administrador ativo e o token CSRF da sessao. A autenticacao padrao atual nao fornece esse principal."
   },
   "variable": [
     {
@@ -48,7 +48,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento?page=0&size=10"
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento?page=0&size=10"
           },
           "event": [
             {
@@ -80,7 +80,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento",
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento",
             "body": {
               "mode": "raw",
               "raw": "{\"data\":\"{{dataFutura}}\",\"motivo\":\"Feriado ficticio\"}"
@@ -112,7 +112,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento/{{dataId}}/reativacao"
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento/{{dataId}}/reativacao"
           },
           "event": [
             {
@@ -140,7 +140,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento?page=0&size=10",
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento?page=0&size=10",
             "auth": {
               "type": "basic",
               "basic": [
@@ -200,7 +200,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento",
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento",
             "body": {
               "mode": "raw",
               "raw": "{\"data\":\"{{dataFutura}}\",\"motivo\":\"Feriado ficticio\"}"
@@ -245,7 +245,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento",
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento",
             "body": {
               "mode": "raw",
               "raw": "{\"data\":\"{{dataFutura}}\",\"motivo\":\"Feriado ficticio\"}"
@@ -289,7 +289,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento",
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento",
             "body": {
               "mode": "raw",
               "raw": "{\"data\":\"2000-01-03\",\"motivo\":\"Feriado ficticio\"}"
@@ -333,7 +333,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento",
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento",
             "body": {
               "mode": "raw",
               "raw": "{\"data\":\"{{dataFutura}}\",\"motivo\":\"\"}"
@@ -369,7 +369,7 @@
                 "value": "JSESSIONID={{sessionId}}"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento?page=0&size=10"
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento?page=0&size=10"
           },
           "event": [
             {
@@ -402,7 +402,7 @@
                 "value": "JSESSIONID={{sessionId}}"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento/{{dataId}}"
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento/{{dataId}}"
           },
           "event": [
             {
@@ -438,7 +438,7 @@
                 "value": "{{csrfToken}}"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento/{{dataId}}/reativacao"
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento/{{dataId}}/reativacao"
           },
           "event": [
             {
@@ -470,7 +470,7 @@
                 "value": "JSESSIONID={{sessionId}}"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento/{{dataId}}"
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento/{{dataId}}"
           },
           "event": [
             {
@@ -506,7 +506,7 @@
                 "value": "{{csrfToken}}"
               }
             ],
-            "url": "http://127.0.0.1:18080/api/datas-sem-funcionamento/{{dataId}}/reativacao"
+            "url": "http://127.0.0.1:18084/api/datas-sem-funcionamento/{{dataId}}/reativacao"
           },
           "event": [
             {

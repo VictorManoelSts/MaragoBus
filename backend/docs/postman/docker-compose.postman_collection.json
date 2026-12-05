@@ -1,0 +1,2174 @@
+{
+  "info": {
+    "name": "MaragoBus | docker-compose",
+    "description": "Selecione o ambiente docker-compose e preencha CPF e senha nos valores locais. Use Send em cada etapa. Em banco preparado, comece em 01.05. Os logins guardam os tokens por perfil e as respostas preenchem os IDs. Use o Runner somente com a pasta 00.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.environment.get('baseUrl');",
+          "if (!/^http:\\/\\/(127\\.0\\.0\\.1|localhost):[0-9]{1,5}$/.test(baseUrl || '') || /^.*:(18080|18081|18082)$/.test(baseUrl)) {",
+          "  pm.execution.skipRequest();",
+          "  throw new Error('Selecione docker-compose e informe uma URL HTTP local na porta do novo ambiente.');",
+          "}",
+          "const raw = pm.request.body?.raw || '';",
+          "const credentials = new Set([...raw.matchAll(/{{json_((?:cpf|senha)[A-Za-z]+)}}/g)].map(match => match[1]));",
+          "for (const key of credentials) {",
+          "  const value = pm.environment.get(key);",
+          "  if (!value) {",
+          "    console.warn('Preencha o valor local de ' + key + ' em Environments > docker-compose.');",
+          "    pm.execution.skipRequest();",
+          "  }",
+          "  pm.variables.set('json_' + key, JSON.stringify(value).slice(1, -1));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 — Verificar ambiente",
+      "item": [
+        {
+          "name": "00.01 Verificar saúde",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"API disponível\", () => pm.expect(data.status).to.eql(\"UP\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "description": "Verifica a API e suas dependências.\n\nPerfil exigido: público.\n\nPreenchimento: Use baseUrl do ambiente docker-compose.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. status UP.\n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"status\": \"UP\"\n}\n```\n\nEm caso de erro: Confira docker compose ps e logs da API."
+          }
+        },
+        {
+          "name": "00.02 Abrir contrato OpenAPI",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Contrato expõe login\", () => pm.expect(data.paths).to.have.property(\"/api/auth/login\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/v3/api-docs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v3",
+                "api-docs"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "description": "Confere os endpoints publicados no Swagger.\n\nPerfil exigido: público.\n\nPreenchimento: Use baseUrl do ambiente docker-compose.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"paths\": {\n    \"/api/auth/login\": {\n      \"post\": {}\n    }\n  }\n}\n```\n\nEm caso de erro: Confira os perfis curso-local e swagger-local."
+          }
+        }
+      ],
+      "description": "Consultas públicas para conferir a API. Use somente esta pasta no Runner."
+    },
+    {
+      "name": "01 — Login ADMIN",
+      "item": [
+        {
+          "name": "Somente na primeira instalação — troca da senha inicial",
+          "description": "Execute 01.01 a 01.04 quando a troca inicial estiver pendente. Depois, continue em 01.05.",
+          "item": [
+            {
+              "name": "01.01 Entrar com a senha inicial",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.environment.set('tokenAdmin', '');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const data = pm.response.json();",
+                      "  pm.test(\"Token de acesso recebido\", () => pm.expect(data.accessToken).to.be.a(\"string\").and.not.be.empty);",
+                      "  if (typeof data.accessToken === 'string' && data.accessToken) pm.environment.set('tokenAdmin', data.accessToken);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"cpf\": \"{{json_cpfAdmin}}\",\n  \"senha\": \"{{json_senhaAdminInicial}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Autentica a conta ADMIN e guarda o access token no ambiente.\n\nPerfil exigido: público.\n\nPreenchimento: Defina cpfAdmin e senhaAdminInicial no ambiente.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 200. O corpo contém accessToken, tokenType e expiresIn.\n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"accessToken\": \"<JWT>\",\n  \"refreshToken\": \"<token-de-renovacao>\",\n  \"tokenType\": \"Bearer\"\n}\n```\n\nEm caso de erro: Confira o CPF e a senha no ambiente. Em 401, verifique credenciais, ativação e estado da conta."
+              }
+            },
+            {
+              "name": "01.02 Consultar sessão antes da troca",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const data = pm.response.json();",
+                      "  pm.test(\"Sessão ADMIN\", () => pm.expect(data.tipoUsuario).to.eql(\"ADMIN\"));",
+                      "  pm.test(\"Estado da troca inicial\", () => pm.expect(data.alteracaoSenhaObrigatoria).to.eql(true));",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/session",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "session"
+                  ]
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{tokenAdmin}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "Mostra a flag de troca obrigatória.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: o token do perfil ? aplicado automaticamente.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"nome\": \"ADMIN MaragoBus\",\n  \"tipoUsuario\": \"ADMIN\",\n  \"alteracaoSenhaObrigatoria\": true\n}\n```\n\nEm caso de erro: Refaça o primeiro login. Se a troca já ocorreu, prossiga para 01.05."
+              }
+            },
+            {
+              "name": "01.03 Comprovar bloqueio antes da troca",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/api/usuarios",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "usuarios"
+                  ]
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{tokenAdmin}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "Mostra que o primeiro token não acessa o cadastro de usuários.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: o token do perfil ? aplicado automaticamente.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 403. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"codigo\": \"ACESSO_NEGADO\"\n}\n```\n\nEm caso de erro: Se receber 200, a conta já concluiu a troca."
+              }
+            },
+            {
+              "name": "01.04 Trocar senha inicial",
+              "protocolProfileBehavior": {
+                "followRedirects": false
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+                      "if (pm.response.code === 204) {",
+                      "  pm.environment.set('tokenAdmin', '');",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/alterar-senha",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "alterar-senha"
+                  ]
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{tokenAdmin}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"senhaAtual\": \"{{json_senhaAdminInicial}}\",\n  \"novaSenha\": \"{{json_senhaAdmin}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Substitui a senha inicial e invalida a sessão usada para a troca.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Defina senhaAdminInicial e senhaAdmin no ambiente. As duas senhas devem ser diferentes.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 204. \n\nResposta sem corpo JSON.\n\nEm caso de erro: Em 400, confira a política da senha. Em 409, confira a senha inicial e escolha outra senha nova."
+              }
+            }
+          ]
+        },
+        {
+          "name": "01.05 Entrar como ADMIN com a senha definitiva",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('tokenAdmin', '');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Token de acesso recebido\", () => pm.expect(data.accessToken).to.be.a(\"string\").and.not.be.empty);",
+                  "  if (typeof data.accessToken === 'string' && data.accessToken) pm.environment.set('tokenAdmin', data.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cpf\": \"{{json_cpfAdmin}}\",\n  \"senha\": \"{{json_senhaAdmin}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Ponto de partida em um banco já preparado.\n\nAutentica a conta ADMIN e guarda o access token no ambiente.\n\nPerfil exigido: público.\n\nPreenchimento: Defina cpfAdmin e senhaAdmin no ambiente.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 200. O corpo contém accessToken, tokenType e expiresIn.\n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"accessToken\": \"<JWT>\",\n  \"refreshToken\": \"<token-de-renovacao>\",\n  \"tokenType\": \"Bearer\"\n}\n```\n\nEm caso de erro: Confira o CPF e a senha no ambiente. Em 401, verifique credenciais, ativação e estado da conta."
+          }
+        },
+        {
+          "name": "01.06 Consultar sessão liberada",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Sessão ADMIN\", () => pm.expect(data.tipoUsuario).to.eql(\"ADMIN\"));",
+                  "  pm.test(\"Estado da troca inicial\", () => pm.expect(data.alteracaoSenhaObrigatoria).to.eql(false));",
+                  "  if (data.id) pm.environment.set('adminId', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "session"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Mostra a sessão acessível após a troca.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: o token do perfil ? aplicado automaticamente.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"nome\": \"ADMIN MaragoBus\",\n  \"tipoUsuario\": \"ADMIN\",\n  \"alteracaoSenhaObrigatoria\": false\n}\n```\n\nEm caso de erro: Refaça o login com a nova senha."
+          }
+        }
+      ],
+      "description": "Em banco preparado, comece em 01.05 com a senha definitiva."
+    },
+    {
+      "name": "02 — Cadastrar faculdades, cursos e pontos",
+      "item": [
+        {
+          "name": "02.01 Cadastrar faculdade",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Identificador retornado\", () => pm.expect(data.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
+                  "  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) pm.environment.set('faculdadeId', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/faculdades",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "faculdades"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Faculdade MaragoBus\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria faculdade e captura seu ID.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Edite se necessário os campos nome. Os IDs da oferta vêm dos cadastros anteriores.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 201. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"nome\": \"Faculdade MaragoBus\"\n}\n```\n\nEm caso de erro: Em 400/409, confira nomes, modalidade e vínculos. Se já existe, use a consulta de catálogo e selecione o ID local."
+          }
+        },
+        {
+          "name": "02.02 Cadastrar curso",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Identificador retornado\", () => pm.expect(data.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
+                  "  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) pm.environment.set('cursoId', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/cursos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cursos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Sistemas de Informação\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria curso e captura seu ID.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Edite se necessário os campos nome. Os IDs da oferta vêm dos cadastros anteriores.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 201. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"nome\": \"Sistemas de Informação\"\n}\n```\n\nEm caso de erro: Em 400/409, confira nomes, modalidade e vínculos. Se já existe, use a consulta de catálogo e selecione o ID local."
+          }
+        },
+        {
+          "name": "02.03 Cadastrar curso ofertado",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('cursoId')) { pm.execution.skipRequest(); throw new Error('Preencha cursoId ou execute a etapa que o captura.'); }",
+                  "if (!pm.environment.get('faculdadeId')) { pm.execution.skipRequest(); throw new Error('Preencha faculdadeId ou execute a etapa que o captura.'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Identificador retornado\", () => pm.expect(data.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
+                  "  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) pm.environment.set('cursoOfertadoId', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/cursos-ofertados",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cursos-ofertados"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cursoId\": \"{{cursoId}}\",\n  \"faculdadeId\": \"{{faculdadeId}}\",\n  \"modalidadeEnsino\": \"PRESENCIAL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria curso ofertado e captura seu ID.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Edite se necessário os campos cursoId, faculdadeId, modalidadeEnsino. Os IDs da oferta vêm dos cadastros anteriores.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 201. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"modalidadeEnsino\": \"PRESENCIAL\"\n}\n```\n\nEm caso de erro: Em 400/409, confira nomes, modalidade e vínculos. Se já existe, use a consulta de catálogo e selecione o ID local."
+          }
+        },
+        {
+          "name": "02.04 Cadastrar ponto de embarque",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Identificador retornado\", () => pm.expect(data.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
+                  "  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) pm.environment.set('pontoEmbarqueId', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/pontos-embarque",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "pontos-embarque"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Praça Central\",\n  \"descricao\": \"Ao lado da praça\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria ponto de embarque e captura seu ID.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Edite se necessário os campos nome, descricao. Os IDs da oferta vêm dos cadastros anteriores.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 201. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"nome\": \"Praça Central\"\n}\n```\n\nEm caso de erro: Em 400/409, confira nomes, modalidade e vínculos. Se já existe, use a consulta de catálogo e selecione o ID local."
+          }
+        },
+        {
+          "name": "02.05 Consultar catálogo: faculdade",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Página com content\", () => pm.expect(data.content).to.be.an(\"array\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/faculdades?somenteAtivos=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "faculdades"
+              ],
+              "query": [
+                {
+                  "key": "somenteAtivos",
+                  "value": "true"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Lista registros ativos para conferência e reaproveitamento.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Aceita page e size. Se for reutilizar um registro, informe o id correspondente na variável de ambiente indicada no cadastro.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"content\": [],\n  \"page\": {\n    \"size\": 20,\n    \"number\": 0,\n    \"totalElements\": 0,\n    \"totalPages\": 0\n  }\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        },
+        {
+          "name": "02.06 Consultar catálogo: curso",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Página com content\", () => pm.expect(data.content).to.be.an(\"array\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/cursos?somenteAtivos=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cursos"
+              ],
+              "query": [
+                {
+                  "key": "somenteAtivos",
+                  "value": "true"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Lista registros ativos para conferência e reaproveitamento.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Aceita page e size. Se for reutilizar um registro, informe o id correspondente na variável de ambiente indicada no cadastro.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"content\": [],\n  \"page\": {\n    \"size\": 20,\n    \"number\": 0,\n    \"totalElements\": 0,\n    \"totalPages\": 0\n  }\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        },
+        {
+          "name": "02.07 Consultar catálogo: curso ofertado",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Página com content\", () => pm.expect(data.content).to.be.an(\"array\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/cursos-ofertados?somenteAtivos=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cursos-ofertados"
+              ],
+              "query": [
+                {
+                  "key": "somenteAtivos",
+                  "value": "true"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Lista registros ativos para conferência e reaproveitamento.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Aceita page e size. Se for reutilizar um registro, informe o id correspondente na variável de ambiente indicada no cadastro.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"content\": [],\n  \"page\": {\n    \"size\": 20,\n    \"number\": 0,\n    \"totalElements\": 0,\n    \"totalPages\": 0\n  }\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        },
+        {
+          "name": "02.08 Consultar catálogo: ponto de embarque",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Página com content\", () => pm.expect(data.content).to.be.an(\"array\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/pontos-embarque?somenteAtivos=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "pontos-embarque"
+              ],
+              "query": [
+                {
+                  "key": "somenteAtivos",
+                  "value": "true"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Lista registros ativos para conferência e reaproveitamento.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Aceita page e size. Se for reutilizar um registro, informe o id correspondente na variável de ambiente indicada no cadastro.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"content\": [],\n  \"page\": {\n    \"size\": 20,\n    \"number\": 0,\n    \"totalElements\": 0,\n    \"totalPages\": 0\n  }\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 — Cadastrar ALUNO",
+      "item": [
+        {
+          "name": "03.01 Cadastrar ALUNO",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('cursoOfertadoId')) { pm.execution.skipRequest(); throw new Error('Preencha cursoOfertadoId ou execute a etapa que o captura.'); }",
+                  "if (!pm.environment.get('pontoEmbarqueId')) { pm.execution.skipRequest(); throw new Error('Preencha pontoEmbarqueId ou execute a etapa que o captura.'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Identificador retornado\", () => pm.expect(data.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
+                  "  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) pm.environment.set('alunoId', data.id);",
+                  "  pm.test(\"Perfil cadastrado\", () => pm.expect(data.tipoUsuario).to.eql('ALUNO'));",
+                  "  pm.test(\"Senha ausente da resposta\", () => pm.expect(data).not.to.have.property(\"senha\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipoUsuario\": \"ALUNO\",\n  \"dadosPessoais\": {\n    \"nome\": \"Aluno MaragoBus\",\n    \"cpf\": \"{{json_cpfAluno}}\",\n    \"senha\": \"{{json_senhaAluno}}\",\n    \"telefone\": \"82990000000\",\n    \"endereco\": \"Rua Central, 10\",\n    \"email\": \"aluno@example.org\"\n  },\n  \"cursoOfertadoId\": \"{{cursoOfertadoId}}\",\n  \"semestreAtual\": 1,\n  \"pontoEmbarquePadraoId\": \"{{pontoEmbarqueId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria a conta com a senha escolhida no ambiente.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Defina CPF válido com 11 dígitos e senha no ambiente para ALUNO. Edite nome, telefone, endereço e e-mail em dadosPessoais. Defina semestreAtual positivo e use os IDs capturados da oferta e do ponto.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 201. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"tipoUsuario\": \"ALUNO\",\n  \"ativo\": true\n}\n```\n\nEm caso de erro: Em 400, confira campos e vínculos. Em 409, confira CPF, e-mail e registros ativos."
+          }
+        },
+        {
+          "name": "03.02 Consultar ALUNO pelo ID",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('alunoId')) { pm.execution.skipRequest(); throw new Error('Preencha alunoId ou execute a etapa que o captura.'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Perfil do usuário\", () => pm.expect(data.tipoUsuario).to.eql('ALUNO'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios/{{alunoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios",
+                "{{alunoId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Confere o cadastro recém-criado.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: O ID vem do cadastro.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"tipoUsuario\": \"ALUNO\",\n  \"ativo\": true\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 — Cadastrar MOTORISTA",
+      "item": [
+        {
+          "name": "04.01 Cadastrar MOTORISTA",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Identificador retornado\", () => pm.expect(data.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
+                  "  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) pm.environment.set('motoristaId', data.id);",
+                  "  pm.test(\"Perfil cadastrado\", () => pm.expect(data.tipoUsuario).to.eql('MOTORISTA'));",
+                  "  pm.test(\"Senha ausente da resposta\", () => pm.expect(data).not.to.have.property(\"senha\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipoUsuario\": \"MOTORISTA\",\n  \"dadosPessoais\": {\n    \"nome\": \"Motorista MaragoBus\",\n    \"cpf\": \"{{json_cpfMotorista}}\",\n    \"senha\": \"{{json_senhaMotorista}}\",\n    \"telefone\": \"82990000000\",\n    \"endereco\": \"Rua Central, 10\",\n    \"email\": \"motorista@example.org\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria a conta com a senha escolhida no ambiente.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Defina CPF válido com 11 dígitos e senha no ambiente para MOTORISTA. Edite nome, telefone, endereço e e-mail em dadosPessoais.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 201. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"tipoUsuario\": \"MOTORISTA\",\n  \"ativo\": true\n}\n```\n\nEm caso de erro: Em 400, confira campos e vínculos. Em 409, confira CPF, e-mail e registros ativos."
+          }
+        },
+        {
+          "name": "04.02 Consultar MOTORISTA pelo ID",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('motoristaId')) { pm.execution.skipRequest(); throw new Error('Preencha motoristaId ou execute a etapa que o captura.'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Perfil do usuário\", () => pm.expect(data.tipoUsuario).to.eql('MOTORISTA'));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios/{{motoristaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios",
+                "{{motoristaId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Confere o cadastro recém-criado.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: O ID vem do cadastro.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"tipoUsuario\": \"MOTORISTA\",\n  \"ativo\": true\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        },
+        {
+          "name": "04.03 Listar usuários",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Página com content\", () => pm.expect(data.content).to.be.an(\"array\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios?page=0&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Mostra a página de usuários cadastrados.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Opcionalmente edite page e size.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"content\": [],\n  \"page\": {\n    \"size\": 20,\n    \"number\": 0,\n    \"totalElements\": 0,\n    \"totalPages\": 0\n  }\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 — Login como ALUNO",
+      "item": [
+        {
+          "name": "05.01 Entrar como ALUNO",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('tokenAluno', '');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Token de acesso recebido\", () => pm.expect(data.accessToken).to.be.a(\"string\").and.not.be.empty);",
+                  "  if (typeof data.accessToken === 'string' && data.accessToken) pm.environment.set('tokenAluno', data.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cpf\": \"{{json_cpfAluno}}\",\n  \"senha\": \"{{json_senhaAluno}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Autentica a conta ALUNO e guarda o access token no ambiente.\n\nPerfil exigido: público.\n\nPreenchimento: Defina cpfAluno e senhaAluno no ambiente.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 200. O corpo contém accessToken, tokenType e expiresIn.\n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"accessToken\": \"<JWT>\",\n  \"refreshToken\": \"<token-de-renovacao>\",\n  \"tokenType\": \"Bearer\"\n}\n```\n\nEm caso de erro: Confira o CPF e a senha no ambiente. Em 401, verifique credenciais, ativação e estado da conta."
+          }
+        },
+        {
+          "name": "05.02 Consultar meu perfil",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;",
+                  "  const perfil = data?.perfilAluno;",
+                  "  pm.test('perfilAluno retornado', () => pm.expect(perfil).to.be.an('object'));",
+                  "  const ids = {",
+                  "    alunoId: data?.id,",
+                  "    cursoOfertadoId: perfil?.cursoOfertadoId,",
+                  "    cursoId: perfil?.cursoId,",
+                  "    faculdadeId: perfil?.faculdadeId,",
+                  "    pontoEmbarqueId: perfil?.pontoEmbarquePadraoId",
+                  "  };",
+                  "  for (const [variavel, id] of Object.entries(ids)) {",
+                  "    pm.test(variavel + ' retornado como UUID', () => {",
+                  "      pm.expect(id).to.be.a('string').and.match(uuid);",
+                  "    });",
+                  "    if (typeof id === 'string' && uuid.test(id)) pm.environment.set(variavel, id);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/alunos/me/perfil",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "alunos",
+                "me",
+                "perfil"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAluno}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Consulta o perfil do aluno autenticado e salva os IDs no ambiente.\n\nPerfil exigido: ALUNO. O token de 05.01 é aplicado automaticamente.\n\nEsperado: HTTP 200. O script valida os UUIDs e captura alunoId de id, na raiz, e os quatro vínculos de perfilAluno. O campo pontoEmbarquePadraoId alimenta pontoEmbarqueId.\n\nExemplo parcial da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"perfilAluno\": {\n    \"cursoOfertadoId\": \"42dc53fa-3d70-4be9-89af-e07036f11cd1\",\n    \"cursoId\": \"8cbd5255-b51b-4fe2-ad81-b029280a67d2\",\n    \"faculdadeId\": \"a8e518b2-c210-46ee-b1c8-b3ba26571d15\",\n    \"pontoEmbarquePadraoId\": \"b1bc9bac-dad8-44a4-86a8-55c4ef716204\"\n  }\n}\n```\n\nEm caso de erro: Em 401, refaça o login. Em 403, confira se a conta tem o papel ALUNO."
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 — Criar e consultar reservas",
+      "item": [
+        {
+          "name": "06.01 Consultar painel de reservas",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Campos do painel\", () => pm.expect(data).to.have.all.keys(\"reservaAtual\", \"proximaReserva\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/reservas/atual",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservas",
+                "atual"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAluno}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Exibe os campos da reserva atual e da próxima reserva.\n\nPerfil exigido: ALUNO.\n\nPreenchimento: o token do perfil ? aplicado automaticamente.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"reservaAtual\": null,\n  \"proximaReserva\": null\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        },
+        {
+          "name": "06.02 Criar reserva manual e verificar confirmação",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('pontoEmbarqueId')) { pm.execution.skipRequest(); throw new Error('Preencha pontoEmbarqueId ou execute a etapa que o captura.'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Identificador retornado\", () => pm.expect(data.id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));",
+                  "  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.id)) pm.environment.set('reservaId', data.id);",
+                  "  pm.test(\"Reserva confirmada\", () => pm.expect(data.statusReserva).to.eql(\"CONFIRMADA\"));",
+                  "  pm.test(\"Data de utilização\", () => pm.expect(data.dataUtilizacao).to.match(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/));",
+                  "  if (data.dataUtilizacao) pm.environment.set('dataViagem', data.dataUtilizacao);",
+                  "  if (data.faculdadeId) pm.environment.set('faculdadeId', data.faculdadeId);",
+                  "  if (data.pontoEmbarqueId) pm.environment.set('pontoEmbarqueId', data.pontoEmbarqueId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/reservas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservas"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAluno}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pontoEmbarqueId\": \"{{pontoEmbarqueId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria a reserva para a data elegível calculada pelo servidor. A resposta já vem CONFIRMADA.\n\nPerfil exigido: ALUNO.\n\nPreenchimento: Use pontoEmbarqueId capturado no cadastro. O corpo recebe somente esse ID.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"id\": \"16c6bca2-1ebf-431b-8134-002c04272ace\",\n  \"dataUtilizacao\": \"2026-12-07\",\n  \"statusReserva\": \"CONFIRMADA\"\n}\n```\n\nEm caso de erro: Em 409, confira janela, dia de transporte, duplicidade, suspensão e vínculos ativos."
+          }
+        },
+        {
+          "name": "06.03 Consultar histórico do aluno",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Página com content\", () => pm.expect(data.content).to.be.an(\"array\"));",
+                  "  const reservaId = pm.environment.get('reservaId');",
+                  "  if (reservaId) pm.test('Reserva criada aparece confirmada na primeira página', () => pm.expect(data.content.some(r => r.id === reservaId && r.statusReserva === 'CONFIRMADA')).to.eql(true));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/reservas/historico?page=0&size=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservas",
+                "historico"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAluno}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Lista as reservas do aluno autenticado.\n\nPerfil exigido: ALUNO.\n\nPreenchimento: Opcionalmente edite page e size.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"content\": [],\n  \"page\": {\n    \"size\": 10,\n    \"number\": 0,\n    \"totalElements\": 0,\n    \"totalPages\": 0\n  }\n}\n```\n\nEm caso de erro: Em 401, refaça o login do perfil. Em 403, confira o papel e a troca de senha do ADMIN."
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 — Login como MOTORISTA",
+      "item": [
+        {
+          "name": "07.01 Entrar como MOTORISTA",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('tokenMotorista', '');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Token de acesso recebido\", () => pm.expect(data.accessToken).to.be.a(\"string\").and.not.be.empty);",
+                  "  if (typeof data.accessToken === 'string' && data.accessToken) pm.environment.set('tokenMotorista', data.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cpf\": \"{{json_cpfMotorista}}\",\n  \"senha\": \"{{json_senhaMotorista}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Autentica a conta MOTORISTA e guarda o access token no ambiente.\n\nPerfil exigido: público.\n\nPreenchimento: Defina cpfMotorista e senhaMotorista no ambiente.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 200. O corpo contém accessToken, tokenType e expiresIn.\n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"accessToken\": \"<JWT>\",\n  \"refreshToken\": \"<token-de-renovacao>\",\n  \"tokenType\": \"Bearer\"\n}\n```\n\nEm caso de erro: Confira o CPF e a senha no ambiente. Em 401, verifique credenciais, ativação e estado da conta."
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 — Visualizar passageiros e resumo",
+      "item": [
+        {
+          "name": "08.01 Consultar resumo por data",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('dataViagem')) { pm.execution.skipRequest(); throw new Error('Preencha dataViagem ou execute a etapa que o captura.'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Resumo por faculdade\", () => pm.expect(data.faculdades).to.be.an(\"array\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/motorista/reservas/resumo?data={{dataViagem}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "motorista",
+                "reservas",
+                "resumo"
+              ],
+              "query": [
+                {
+                  "key": "data",
+                  "value": "{{dataViagem}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenMotorista}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Mostra totais de reservas confirmadas por faculdade e ponto.\n\nPerfil exigido: MOTORISTA.\n\nPreenchimento: Use dataViagem capturada na reserva ou preencha com um dia útil AAAA-MM-DD.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"dataUtilizacao\": \"2026-12-07\",\n  \"totalReservas\": 0,\n  \"quantidadeFaculdades\": 0,\n  \"faculdades\": []\n}\n```\n\nEm caso de erro: Em 400/409, confira a data. Em 401/403, confira a sessão MOTORISTA."
+          }
+        },
+        {
+          "name": "08.02 Consultar passageiros por data, faculdade e ponto",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('dataViagem')) { pm.execution.skipRequest(); throw new Error('Preencha dataViagem ou execute a etapa que o captura.'); }",
+                  "if (!pm.environment.get('faculdadeId')) { pm.execution.skipRequest(); throw new Error('Preencha faculdadeId ou execute a etapa que o captura.'); }",
+                  "if (!pm.environment.get('pontoEmbarqueId')) { pm.execution.skipRequest(); throw new Error('Preencha pontoEmbarqueId ou execute a etapa que o captura.'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Página com content\", () => pm.expect(data.content).to.be.an(\"array\"));",
+                  "  const reservaId = pm.environment.get('reservaId');",
+                  "  if (reservaId) pm.test('Passageiro da reserva criada está na primeira página', () => pm.expect(data.content.some(p => p.reservaId === reservaId)).to.eql(true));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/motorista/reservas/passageiros?data={{dataViagem}}&faculdadeId={{faculdadeId}}&pontoEmbarqueId={{pontoEmbarqueId}}&page=0&size=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "motorista",
+                "reservas",
+                "passageiros"
+              ],
+              "query": [
+                {
+                  "key": "data",
+                  "value": "{{dataViagem}}"
+                },
+                {
+                  "key": "faculdadeId",
+                  "value": "{{faculdadeId}}"
+                },
+                {
+                  "key": "pontoEmbarqueId",
+                  "value": "{{pontoEmbarqueId}}"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenMotorista}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Lista passageiros confirmados no grupo escolhido.\n\nPerfil exigido: MOTORISTA.\n\nPreenchimento: Use dataViagem, faculdadeId e pontoEmbarqueId. Se quiser todos os grupos, desmarque os filtros opcionais e mantenha os valores locais.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 200. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"content\": [],\n  \"page\": {\n    \"size\": 10,\n    \"number\": 0,\n    \"totalElements\": 0,\n    \"totalPages\": 0\n  }\n}\n```\n\nEm caso de erro: Se vier vazio, confira data, grupo e status da reserva. Fora da janela, vazio é esperado se ainda não houver reserva."
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 — Testar permissões e validações",
+      "item": [
+        {
+          "name": "09.01 Receber 401 sem JWT",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "session"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "description": "Demonstra a exigência de autenticação.\n\nPerfil exigido: público.\n\nPreenchimento: Sem Bearer Token.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 401. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"codigo\": \"NAO_AUTENTICADO\"\n}\n```\n\nEm caso de erro: Se receber 200, confira se a requisição foi editada e recebeu autorização."
+          }
+        },
+        {
+          "name": "09.02 Receber 403 com ALUNO em rota de ADMIN",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAluno}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Demonstra a restrição por papel.\n\nPerfil exigido: ALUNO.\n\nPreenchimento: o token do perfil ? aplicado automaticamente.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 403. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"codigo\": \"ACESSO_NEGADO\"\n}\n```\n\nEm caso de erro: Se receber 401, repita o login do aluno."
+          }
+        },
+        {
+          "name": "09.03 Rejeitar CPF duplicado",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "if (pm.response.code === 409) {",
+                  "  const data = pm.response.json();",
+                  "  pm.test(\"Conflito de CPF\", () => pm.expect(data.detail ?? data.mensagem).to.match(/CPF/i));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipoUsuario\": \"MOTORISTA\",\n  \"dadosPessoais\": {\n    \"nome\": \"Motorista MaragoBus\",\n    \"cpf\": \"{{json_cpfMotorista}}\",\n    \"senha\": \"{{json_senhaMotorista}}\",\n    \"telefone\": \"82990000000\",\n    \"endereco\": \"Rua Central, 10\",\n    \"email\": \"motorista-duplicado@example.org\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Repete o CPF de um MOTORISTA já cadastrado com outro e-mail.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Use o mesmo CPF e senha do motorista e um e-mail ainda livre.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 409. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"status\": 409,\n  \"detail\": \"Já existe um usuário com este CPF.\"\n}\n```\n\nEm caso de erro: Se o cadastro anterior não existir, pare e revise o teste. Em 400, confira os dados do corpo."
+          }
+        },
+        {
+          "name": "09.04 Rejeitar senha curta",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipoUsuario\": \"MOTORISTA\",\n  \"dadosPessoais\": {\n    \"nome\": \"Motorista MaragoBus\",\n    \"cpf\": \"{{json_cpfMotorista}}\",\n    \"senha\": \"curta\",\n    \"telefone\": \"82990000000\",\n    \"endereco\": \"Rua Central, 10\",\n    \"email\": \"motorista@example.org\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Demonstra a validação de senha com um valor propositalmente inválido.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Mantenha senha igual a curta. O CPF vem do ambiente.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 400. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"codigo\": \"VALIDACAO_INVALIDA\"\n}\n```\n\nEm caso de erro: Se receber 409, verifique que a senha curta está no corpo e que a validação de entrada está ativa."
+          }
+        },
+        {
+          "name": "09.05 Rejeitar ALUNO sem vínculos",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/usuarios",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "usuarios"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipoUsuario\": \"ALUNO\",\n  \"dadosPessoais\": {\n    \"nome\": \"Aluno MaragoBus\",\n    \"cpf\": \"{{json_cpfAluno}}\",\n    \"senha\": \"{{json_senhaAluno}}\",\n    \"telefone\": \"82990000000\",\n    \"endereco\": \"Rua Central, 10\",\n    \"email\": \"aluno@example.org\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Demonstra a exigência de oferta, semestre e ponto padrão.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Use os dados pessoais válidos do aluno sem os três campos acadêmicos.\n\nExemplo JSON editável na aba Body. Variáveis do ambiente são inseridas como strings JSON pelo script da coleção.\n\nEsperado: HTTP 400. \n\nExemplo ilustrativo da resposta:\n\n```json\n{\n  \"codigo\": \"VALIDACAO_INVALIDA\"\n}\n```\n\nEm caso de erro: Se receber 401/403, confira o JWT ADMIN e a troca obrigatória."
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 — Encerrar sessões",
+      "item": [
+        {
+          "name": "10.01 Encerrar sessão ALUNO",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) {",
+                  "  pm.environment.set('tokenAluno', '');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAluno}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Revoga a sessão na API e apaga o JWT do ambiente.\n\nPerfil exigido: ALUNO.\n\nPreenchimento: Use o token ativo do perfil informado.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 204. \n\nResposta sem corpo JSON.\n\nEm caso de erro: Se receber 401, a sessão pode ter expirado. Apague o segredo mb-token correspondente no ambiente."
+          }
+        },
+        {
+          "name": "10.02 Encerrar sessão MOTORISTA",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) {",
+                  "  pm.environment.set('tokenMotorista', '');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenMotorista}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Revoga a sessão na API e apaga o JWT do ambiente.\n\nPerfil exigido: MOTORISTA.\n\nPreenchimento: Use o token ativo do perfil informado.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 204. \n\nResposta sem corpo JSON.\n\nEm caso de erro: Se receber 401, a sessão pode ter expirado. Apague o segredo mb-token correspondente no ambiente."
+          }
+        },
+        {
+          "name": "10.03 Encerrar sessão ADMIN",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) {",
+                  "  pm.environment.set('tokenAdmin', '');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Revoga a sessão na API e apaga o JWT do ambiente.\n\nPerfil exigido: ADMIN.\n\nPreenchimento: Use o token ativo do perfil informado.\n\nSem corpo JSON. Use Params para os filtros, quando houver.\n\nEsperado: HTTP 204. \n\nResposta sem corpo JSON.\n\nEm caso de erro: Se receber 401, a sessão pode ter expirado. Apague o segredo mb-token correspondente no ambiente."
+          }
+        }
+      ]
+    }
+  ]
+}

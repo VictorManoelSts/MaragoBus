@@ -6,13 +6,14 @@ Com Java 21, Docker em execução e Node.js disponíveis, rode na pasta `backend
 
 ~~~powershell
 .\mvnw.cmd package '-DskipTests'
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\src\test\postman\run-jwt-newman.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\src\test\postman\run-jwt-newman.ps1 -ApiPort 18084
 ~~~
 
 O script cria um PostgreSQL descartável em porta aleatória de loopback, gera uma
-chave JWT temporária e inicia a API em `127.0.0.1:18081` com Flyway. Depois carrega
-três contas fictícias com BCrypt, executa a [coleção JWT](postman/Jwt.postman_collection.json)
-e encerra a API e o container. Use `-ApiPort` para escolher outra porta de loopback.
+chave JWT temporária e inicia uma API com Flyway na porta indicada por `-ApiPort`.
+Use 18084, a porta padrão do runner, ou informe outra porta livre. A API definitiva usa 18083.
+O runner carrega três contas fictícias com BCrypt, executa a [coleção JWT](postman/Jwt.postman_collection.json)
+e encerra a API e o contêiner descartáveis. [Ambiente definitivo](../../docs/GUIA_BACKEND.md).
 Os logs do processo local são gravados em `target`.
 
 A coleção faz login para ALUNO, MOTORISTA e ADMIN e consulta uma rota autorizada

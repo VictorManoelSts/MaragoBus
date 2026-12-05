@@ -55,191 +55,130 @@ Listagens usam `page` a partir de 0 e devolvem `content` e metadados em `page`. 
 - **Advertências e suspensões.** O MOTORISTA relata uma ocorrência com data do fato. O ADMIN aprova ou recusa. Três advertências aprovadas e ainda disponíveis geram uma suspensão pendente. O ADMIN define 1, 3 ou 5 dias de transporte efetivo. A aplicação preserva a reserva do próprio dia e cancela reservas futuras atingidas, sem contar fins de semana ou dias bloqueados.
 - **Conta e cadastro.** Os fluxos com e-mail usam tokens de ação e outbox. O cadastro público exige verificação de e-mail antes da aprovação pelo ADMIN.
 
+## Estrutura de diretórios
+
+| Caminho a partir de `backend` | Conteúdo |
+| --- | --- |
+| `src/main/java/com/maragogi/maragobus/` | Controllers, services, repositories, entidades, DTOs e configuração. |
+| `src/main/resources/` | Configuração Spring Boot e migrations em `db/migration/`. |
+| `src/test/` | Testes automatizados e documentação da suíte. |
+| `docs/` e `docs/postman/` | Guia de instalação, contratos e arquivos Postman da entrega. |
+| `Dockerfile` e `../docker-compose.yaml` | Imagem da API e ambiente integrado. |
+
 ## Instalação
 
-### 1. Pré-requisitos e código-fonte
+### 1. Preparar e clonar
 
-Instale Git, JDK 21 disponível no `PATH` (confira com `java -version`), Docker com daemon disponível e Docker Compose v2 (`docker compose version`). O Wrapper baixa o Maven e as dependências no primeiro build. O Compose baixa as imagens base. Para o roteiro manual, instale o Postman Desktop.
+Use Git, JDK 21 e Docker Desktop (Windows/macOS) ou Docker Engine com o plugin Compose (Linux). O Compose deve ser v2 com suporte a `up --wait`. Use o Postman Desktop para o roteiro de demonstração e OpenSSL caso gere o ambiente pelo terminal Linux/macOS. O primeiro build precisa de acesso ao Maven, ao registro de imagens e ao repositório de pacotes da imagem base.
 
-Use a revisão da entrega no repositório da disciplina. O acesso depende das permissões do GitHub. Em PowerShell ou no terminal Linux/macOS:
+No terminal, a partir do diretório onde deseja guardar o projeto, clone o [repositório oficial da disciplina](https://github.com/lfernandonassau/NBF202602011) e entre em `backend`:
 
-```shell
-git clone https://github.com/lfernandonassau/NBF202602011.git
+```text
+git clone --branch main https://github.com/lfernandonassau/NBF202602011.git MaragoBus
+cd MaragoBus/backend
+java -version
+docker compose version
+docker info
 ```
 
-Confira se a revisão fornecida inclui `compose.apresentacao.yaml`, `Dockerfile` e os arquivos de coleção, ambiente e guia em `docs/postman`. No Linux/macOS, use `sh ./mvnw` se o checkout estiver sem permissão de execução. Todos os comandos a seguir partem de `backend`.
+Execute os demais comandos deste README a partir de `backend`. Inicie o Docker se `docker info` indicar que o daemon está indisponível.
 
-### 2. Variáveis de ambiente
+### 2. Gerar o ambiente local
 
-| Variável                                                                                | Uso                                                                                                                                                  |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APRESENTACAO_POSTGRES_PASSWORD`, `APRESENTACAO_JWT_SECRET_BASE64`                      | Obrigatórias no Compose de apresentação. Gere valores locais com os exemplos abaixo.                                                                 |
-| `APRESENTACAO_POSTGRES_DB`, `APRESENTACAO_POSTGRES_USER`                                | Opcionais no Compose. Ambos usam `maragobus_apresentacao` por padrão.                                                                                |
-| `APRESENTACAO_API_PORT`, `APRESENTACAO_SPRING_PROFILES_ACTIVE`, `APRESENTACAO_JAR_FILE` | Opcionais no Compose. Padrões `18080`, `curso-local` e `target/maragobus-0.0.1-SNAPSHOT.jar`.                                                        |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `SPRING_DATASOURCE_URL`                           | Conexão para execução no host. A URL padrão é `jdbc:postgresql://localhost:5432/maragobus`. O Spring também importa opcionalmente `../.env`.         |
-| `JWT_SECRET_BASE64`                                                                     | Obrigatória no host. Use Base64 de pelo menos 32 bytes aleatórios.                                                                                   |
-| `SPRING_PROFILES_ACTIVE`, `SERVER_ADDRESS`, `SERVER_PORT`                               | Para rodar no host, use `curso-local` e `127.0.0.1`. A porta padrão é `8080`.                                                                        |
-| `CORS_ALLOWED_ORIGINS`, `CORS_ALLOW_CREDENTIALS`                                        | Ajustes do navegador. `curso-local` permite por padrão `http://localhost:5173` e `http://localhost:5174`. Sem perfil local, a lista padrão é vazia.  |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_*`                                                           | Variáveis temporárias para o primeiro administrador.                                                                                                 |
-| `ACOES_CONTA_CHAVE_BASE64`, `EMAIL_OUTBOX_HABILITADO`, `EMAIL_SMTP_*`                   | Configuração adicional das ações por e-mail. A entrega de mensagens fica desabilitada por padrão. [Runbook da outbox](docs/RUNBOOK_EMAIL_OUTBOX.md). |
+Use o [`.env.example`](.env.example) como modelo para gerar `backend/.env`. Os três segredos são obrigatórios e gerados independentemente. Se já houver um `.env` associado ao volume, reutilize-o. O Git ignora o `.env` e o procedimento só precisa do modelo do clone.
 
-### 3. Subir API e banco com Docker Compose
-
-Use o [Compose de apresentação](compose.apresentacao.yaml) e o [Dockerfile](Dockerfile) versionados. O build empacota o JAR local em uma imagem com Java 21. O PostgreSQL fica na rede do Compose com volume persistente e somente a API é publicada no loopback do host.
-
-**PowerShell**
+**Windows PowerShell**
 
 ```powershell
-if (-not (Test-Path -LiteralPath '.env.apresentacao')) {
-    $bytes = New-Object byte[] 32
-    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-    @(
-        "APRESENTACAO_POSTGRES_PASSWORD=$([guid]::NewGuid().ToString('N'))"
-        "APRESENTACAO_JWT_SECRET_BASE64=$([Convert]::ToBase64String($bytes))"
-        "APRESENTACAO_SPRING_PROFILES_ACTIVE=curso-local,swagger-local"
-    ) | Set-Content -LiteralPath '.env.apresentacao' -Encoding Ascii
-}
-.\mvnw.cmd package '-DskipTests'
-```
-
-**Linux/macOS** (com OpenSSL disponível)
-
-```sh
-if [ ! -f .env.apresentacao ]; then
-  (
-    umask 077
-    printf 'APRESENTACAO_POSTGRES_PASSWORD=%s\nAPRESENTACAO_JWT_SECRET_BASE64=%s\nAPRESENTACAO_SPRING_PROFILES_ACTIVE=curso-local,swagger-local\n' \
-      "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" > .env.apresentacao
-  )
-fi
-./mvnw package -DskipTests
-```
-
-Guarde `.env.apresentacao` localmente. O arquivo é ignorado pelo Git. Reutilize-o ao retomar o mesmo volume. Em um arquivo já existente, ajuste `APRESENTACAO_SPRING_PROFILES_ACTIVE` se desejar Swagger.
-
-Após o build terminar com sucesso, valide a configuração e construa a imagem:
-
-```shell
-docker compose --env-file .env.apresentacao -f compose.apresentacao.yaml config -q
-docker compose --env-file .env.apresentacao -f compose.apresentacao.yaml build api
-```
-
-Para uma instalação nova, execute o bootstrap abaixo antes de iniciar o serviço regular. Se já houver ADMIN no volume, prossiga com:
-
-```shell
-docker compose --env-file .env.apresentacao -f compose.apresentacao.yaml up -d
-docker compose --env-file .env.apresentacao -f compose.apresentacao.yaml ps
-docker compose --env-file .env.apresentacao -f compose.apresentacao.yaml logs --tail 100 api
-```
-
-Aguarde `Started MaragobusApplication` e consulte `http://127.0.0.1:18080/actuator/health`. O retorno esperado é HTTP 200 com `"status":"UP"`. Use `curl.exe -i` no PowerShell ou `curl -i` no Linux/macOS, seguido da URL. Em banco novo, Flyway migra o esquema e Hibernate executa `ddl-auto=validate`. O baseline configurado é 1.0. Para banco legado, siga o [runbook Flyway](docs/MIGRACAO_BANCO_LEGADO.md) antes da inicialização.
-
-### 4. Bootstrap oficial do primeiro ADMIN
-
-Com um banco novo, prepare estas variáveis no terminal. Em PowerShell, atribua com `$env:NOME = 'valor'`; no Linux/macOS, use `export NOME='valor'`.
-
-| Variável                             | Valor local                                                                                                 |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_ENABLED`  | `true`                                                                                                      |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_NAME`     | `Administrador Fictício`                                                                                    |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_CPF`      | CPF sintético aceito pelo validador, conforme o [guia oficial](docs/BOOTSTRAP_ADMIN.md#configuração-local). |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_EMAIL`    | `administrador@example.invalid`                                                                             |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_PHONE`    | `82900000000`                                                                                               |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_ADDRESS`  | `Rua Fictícia, 100`                                                                                         |
-| `MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD` | Senha exclusiva com pelo menos 8 caracteres e até 72 bytes em UTF-8.                                        |
-
-Leia a senha sem eco. Em PowerShell, use `$senhaBootstrap = Read-Host 'Senha inicial' -AsSecureString` e `$env:MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', $senhaBootstrap).Password`. Em Bash ou Zsh, use `read -rs MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD` e depois `export MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD`.
-
-No Compose, se a API regular já estiver usando a porta publicada, pare somente o serviço `api` com `stop api` e os mesmos argumentos de projeto. Execute a API em contêiner temporário, incluindo as variáveis do terminal:
-
-```shell
-docker compose --env-file .env.apresentacao -f compose.apresentacao.yaml run --rm --service-ports -e MARAGOBUS_BOOTSTRAP_ADMIN_ENABLED -e MARAGOBUS_BOOTSTRAP_ADMIN_NAME -e MARAGOBUS_BOOTSTRAP_ADMIN_CPF -e MARAGOBUS_BOOTSTRAP_ADMIN_EMAIL -e MARAGOBUS_BOOTSTRAP_ADMIN_PHONE -e MARAGOBUS_BOOTSTRAP_ADMIN_ADDRESS -e MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD api
-```
-
-Na execução pelo host, inicie o Wrapper ou JAR com as mesmas variáveis. O bootstrap roda após as migrações, cria a primeira conta e grava um evento de auditoria. A presença de qualquer ADMIN, inclusive inativo, encerra o provisionamento sem redefinir a conta.
-
-1. Com a API disponível, envie `POST /api/auth/login` com `cpf` sem pontuação e `senha`. Use o `accessToken` em `GET /api/auth/session` e confirme `alteracaoSenhaObrigatoria: true`.
-2. Envie `POST /api/auth/alterar-senha` com Bearer e JSON contendo `senhaAtual` e `novaSenha`. Após o HTTP 204, faça login com a senha definitiva.
-3. Encerre a API temporária com Ctrl+C. Defina `MARAGOBUS_BOOTSTRAP_ADMIN_ENABLED=false` e remova as variáveis de cadastro, em especial a senha (`Remove-Item Env:MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD` em PowerShell ou `unset MARAGOBUS_BOOTSTRAP_ADMIN_PASSWORD` em Bash/Zsh). No Compose, suba os serviços com `up -d` conforme a etapa 3. No host, inicie novamente o Wrapper ou o JAR.
-
-### 5. Alternativa com PostgreSQL no Docker e API no host
-
-Esta opção usa um banco separado para desenvolvimento. O contêiner publica PostgreSQL apenas no loopback, na porta 15432. Defina as variáveis de conexão e mantenha o mesmo terminal para iniciar a API.
-
-**PowerShell**
-
-```powershell
-$env:POSTGRES_DB = 'maragobus'
-$env:POSTGRES_USER = 'maragobus_demo'
-$env:POSTGRES_PASSWORD = [guid]::NewGuid().ToString('N')
-$bytes = New-Object byte[] 32
+if (Test-Path -LiteralPath .env) { throw 'Já existe um .env. Reutilize-o.' }
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-$env:JWT_SECRET_BASE64 = [Convert]::ToBase64String($bytes)
-$env:SPRING_DATASOURCE_URL = 'jdbc:postgresql://127.0.0.1:15432/maragobus'
-$env:SPRING_PROFILES_ACTIVE = 'curso-local,swagger-local'
-$env:SERVER_ADDRESS = '127.0.0.1'
-$env:EMAIL_OUTBOX_HABILITADO = 'false'
+try {
+    Get-Content -LiteralPath .env.example | ForEach-Object {
+        if ($_ -match '^(MARAGOBUS_POSTGRES_PASSWORD|MARAGOBUS_JWT_SECRET_BASE64|MARAGOBUS_ACOES_CONTA_CHAVE_BASE64)=$') {
+            $bytes = New-Object byte[] 32
+            $rng.GetBytes($bytes)
+            "$([string]$Matches[1])=$([Convert]::ToBase64String($bytes))"
+        } else {
+            $_
+        }
+    } | Set-Content -LiteralPath .env -Encoding Ascii
+} finally {
+    $rng.Dispose()
+}
 ```
 
-**Linux/macOS**
+**Linux/macOS, em Bash ou Zsh**
 
-```sh
-export POSTGRES_DB=maragobus POSTGRES_USER=maragobus_demo
-export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
-export JWT_SECRET_BASE64="$(openssl rand -base64 32)"
-export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/maragobus
-export SPRING_PROFILES_ACTIVE=curso-local,swagger-local
-export SERVER_ADDRESS=127.0.0.1 EMAIL_OUTBOX_HABILITADO=false
+```bash
+(
+  set -eu
+  if [ -e .env ]; then
+    printf '%s\n' 'Já existe um .env. Reutilize-o.' >&2
+    exit 1
+  fi
+  umask 077
+  banco=$(openssl rand -base64 32)
+  jwt=$(openssl rand -base64 32)
+  acoes=$(openssl rand -base64 32)
+  tr -d '\015' < .env.example |
+  sed -e "s|^MARAGOBUS_POSTGRES_PASSWORD=$|MARAGOBUS_POSTGRES_PASSWORD=$banco|" \
+      -e "s|^MARAGOBUS_JWT_SECRET_BASE64=$|MARAGOBUS_JWT_SECRET_BASE64=$jwt|" \
+      -e "s|^MARAGOBUS_ACOES_CONTA_CHAVE_BASE64=$|MARAGOBUS_ACOES_CONTA_CHAVE_BASE64=$acoes|" \
+      > .env
+)
 ```
 
-Execute uma vez para criar o contêiner e confira a prontidão. Repita apenas `pg_isready` até aceitar conexões.
+### 3. Compilar e subir o PostgreSQL
 
-```shell
-docker run -d --name maragobus-local-db -p 127.0.0.1:15432:5432 -e POSTGRES_DB -e POSTGRES_USER -e POSTGRES_PASSWORD -v maragobus-local-db:/var/lib/postgresql/data postgres:15
-docker exec maragobus-local-db pg_isready -h 127.0.0.1 -U maragobus_demo -d maragobus
+No Windows PowerShell, execute `.\mvnw.cmd -DskipTests clean package`. No Linux/macOS, execute `./mvnw -DskipTests clean package`. O [Dockerfile](Dockerfile) copia o JAR resultante de `target/maragobus-0.0.1-SNAPSHOT.jar`.
+
+```text
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml config -q
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml build api
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml up -d --wait postgres
 ```
 
-Aplique o bootstrap da etapa 4 e inicie com `.\mvnw.cmd spring-boot:run` no PowerShell ou `./mvnw spring-boot:run` no Linux/macOS. A API responde em `http://127.0.0.1:8080` por padrão.
+O [Compose definitivo](../docker-compose.yaml) mantém o PostgreSQL 15 na rede interna e grava no volume `docker-compose_postgres_data`. Ao iniciar, a API aplica automaticamente as migrations Flyway. Em um banco vazio, a cadeia começa na V1_0. O Hibernate valida o esquema em seguida.
 
-O [Compose da raiz](../docker-compose.yaml) também é versionado e sobe somente PostgreSQL 15 em `5432`, com volume `postgres_data` e porta publicada em todas as interfaces. Use-o em ambiente isolado, com as variáveis `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD` e a URL JDBC correspondente.
+### 4. Criar o primeiro ADMIN e iniciar a API
 
-### 6. Parar, reiniciar e preservar o banco
+Em uma primeira instalação, escolha nome, CPF válido de 11 dígitos, e-mail, endereço, telefone de 10 ou 11 dígitos e senha inicial de 8 caracteres a 72 bytes em UTF-8. Prepare uma senha definitiva diferente. O [procedimento de bootstrap](docs/GUIA_BACKEND.md#4-criar-o-primeiro-admin) fornece os comandos de PowerShell e Bash para preencher esses dados na sessão do terminal e iniciar a API temporariamente com o bootstrap habilitado.
 
-- No Compose de apresentação, use `docker compose --env-file .env.apresentacao -f compose.apresentacao.yaml stop` para parar e o mesmo comando com `up -d` para retomar. `down` remove os contêineres e preserva o volume nomeado `maragobus-apresentacao_postgres_apresentacao`. Evite `down -v` se precisar dos dados.
-- Com a API no host, encerre-a com Ctrl+C. Use `docker stop maragobus-local-db` e depois `docker start maragobus-local-db`. Preserve o volume nomeado e restaure as mesmas credenciais antes de reiniciar a API. Use os comandos de geração de senha somente no primeiro provisionamento do volume.
-- O Compose de ensaio em `http://127.0.0.1:18081` referencia uma imagem local com `pull_policy: never`. Para instalação em outro computador, use o Compose de apresentação ou a execução no host.
+1. Com a API temporária em execução, abra <http://127.0.0.1:18083/actuator/health> e aguarde HTTP `200` com `status: UP`. Se a inicialização falhar, confira as mensagens do bootstrap no terminal.
+2. Encerre a API temporária com **Ctrl+C** e feche o terminal usado no bootstrap. Em outro terminal aberto em `backend`, inicie a API normal, com bootstrap desligado:
 
-### 7. Construir e executar o JAR fora da IDE
+   ```text
+   docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml up -d --wait
+   docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml ps
+   ```
 
-No PowerShell, execute `.\mvnw.cmd package '-DskipTests'`. No Linux/macOS, execute `./mvnw package -DskipTests`. Confirme o `spring-boot:repackage` no log. Com o PostgreSQL disponível e as variáveis de execução no host definidas, rode:
+3. Confira novamente a saúde e importe o Postman conforme a seção seguinte. Na API normal, envie **01.01** para confirmar o primeiro login com a senha inicial. Em seguida, envie **01.02–01.04** para verificar a sessão com troca obrigatória, conferir o bloqueio administrativo e trocar a senha. Envie **01.05–01.06** para entrar com a senha definitiva e confirmar que a sessão está liberada.
 
-```shell
-java -jar target/maragobus-0.0.1-SNAPSHOT.jar
-```
-
-Use a etapa 4 no primeiro acesso e consulte o health na porta configurada. `-DskipTests` serve ao empacotamento rápido. Para validar a entrega, execute a suíte abaixo.
+Em uma instalação já inicializada, suba normalmente com `up -d --wait` e entre com a senha definitiva.
 
 ## Swagger e Postman
 
-### Swagger e JWT Bearer
+Abra o [Swagger UI](http://127.0.0.1:18083/swagger-ui/index.html). No Postman Desktop, use **Import** para carregar a [coleção guiada](docs/postman/docker-compose.postman_collection.json) e o [ambiente docker-compose](docs/postman/docker-compose.postman_environment.json). Selecione **docker-compose**, mantenha `baseUrl` como `http://127.0.0.1:18083` e preencha localmente os CPFs e senhas dos três perfis, incluindo `senhaAdminInicial` durante o bootstrap. Envie **00.01** para conferir a saúde da API.
 
-Ative `curso-local,swagger-local` ou `dev,swagger-local`. No Compose de apresentação, use `APRESENTACAO_SPRING_PROFILES_ACTIVE` e aplique com `up -d`; no host, use `SPRING_PROFILES_ACTIVE`. Swagger fica desabilitado na configuração padrão e a configuração local exclui `prod` e `production`.
+### Demonstração
 
-1. Abra `/swagger-ui/index.html` ou consulte o documento em `/v3/api-docs` na URL da API.
-2. Em `POST /api/auth/login`, use **Try it out** e informe CPF sintético e senha da conta local. Copie o `accessToken` retornado.
-3. Em **Authorize → bearerAuth**, cole só o token. O Swagger envia `Authorization: Bearer <accessToken>`. Use um token do perfil exigido pela operação. Consulte [Autenticação JWT](docs/AUTENTICACAO_JWT.md).
+Envie as requisições individualmente com **Send**. Os logins salvam os tokens no ambiente e os cadastros capturam os IDs usados nos passos seguintes. [Configuração detalhada do Postman](docs/GUIA_BACKEND.md#5-abrir-swagger-e-configurar-o-postman)
 
-### Postman
+1. **ADMIN.** Entre em **01.05**. Em banco vazio, crie faculdade, curso, oferta e ponto de embarque em **02.01–02.04**. Cadastre o ALUNO em **03.01** e o MOTORISTA em **04.01**, usando CPFs distintos e e-mails disponíveis.
+2. **ALUNO.** Entre em **05.01**, confira o perfil em **05.02** e consulte o painel em **06.01**.
+3. **RESERVA.** Envie **06.02** dentro da janela descrita em [Regras de negócio](#regras-de-negócio). Espere HTTP `200` e `statusReserva: CONFIRMADA`. A coleção captura a data de utilização. Use **06.03** para ver o histórico.
+4. **MOTORISTA.** Entre em **07.01**. Consulte o resumo em **08.01** e confirme o passageiro em **08.02**, com a data e os filtros da reserva.
 
-1. Importe a [coleção](docs/postman/MaragoBus.postman_collection.json) e o [ambiente local](docs/postman/MaragoBus-local.postman_environment.json) no Postman Desktop. Selecione o ambiente e ajuste `baseUrl` para a sua API (`http://127.0.0.1:18080` no Compose de apresentação ou `http://127.0.0.1:8080` no host).
-2. Faça o bootstrap e a troca de senha do ADMIN. Em um banco novo, crie faculdade, curso, oferta e ponto ativos pelo Swagger ou pelas requisições manuais. Cadastre um ALUNO com oferta, semestre e ponto padrão e um MOTORISTA pelo `POST /api/usuarios` com dados fictícios. Os contratos descrevem os [catálogos e usuários](docs/API_BACKEND.md).
-3. Preencha os valores locais de `adminCpf`, `adminSenha`, `alunoCpf`, `alunoSenha`, `motoristaCpf` e `motoristaSenha`. Escolha `dataViagem` em um dia de transporte. Para mostrar passageiros, use uma data com reservas confirmadas; uma página vazia também é válida. Mantenha `executarEscrita` vazio no roteiro essencial.
-4. Abra o Runner na pasta **Apresentação — Fluxos essenciais** e execute as 17 requisições em ordem, em uma iteração. O fluxo verifica health, catálogos ADMIN, perfil e reservas do ALUNO e consultas do MOTORISTA. Os scripts armazenam access e refresh tokens localmente. Cada perfil encerra a sessão antes do seguinte.
-5. Confira **Test Results**. Se interromper após um login, envie o logout daquele perfil. Limpe os valores privados antes de exportar o ambiente.
+Fora da janela, uma nova reserva retorna `409`. Para demonstrar um passageiro nesse horário, prepare a reserva dentro da janela e preserve o volume e os filtros. [Roteiro por perfil](docs/GUIA_BACKEND.md#6-apresentar-os-fluxos-por-perfil)
 
-A coleção da entrega tem **77 requisições** (17 essenciais, 28 complementares e 32 na pasta manual). Execute escritas individualmente em ambiente isolado, após conferir IDs e credenciais. [Guia da coleção Postman](docs/postman/README.md).
+## Parar e retomar
+
+```text
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml stop
+docker compose -p docker-compose --env-file .env -f ../docker-compose.yaml up -d --wait
+```
+
+Use `stop` para parar e `up -d --wait` para iniciar novamente com o mesmo volume. Mantenha o `.env` e o nome do projeto associados ao volume. Se precisar remover os contêineres e as redes, use `down` sem `--volumes`. Após mudanças no código, compile novamente o JAR e suba com `up -d --build --wait`.
 
 ## Principais endpoints REST
 
@@ -262,14 +201,16 @@ A coleção da entrega tem **77 requisições** (17 essenciais, 28 complementare
 
 Com Java 21 e Docker disponível, execute a partir de `backend`. O Testcontainers sobe `postgres:15-alpine` para as integrações. A suíte dispensa o Compose de desenvolvimento e usa as credenciais de teste do projeto.
 
-| Sistema              | Suíte             | Verificação usada no CI   |
+| Sistema              | Suíte             | Verificação completa      |
 | -------------------- | ----------------- | ------------------------- |
 | Windows / PowerShell | `.\mvnw.cmd test` | `.\mvnw.cmd clean verify` |
 | Linux / macOS        | `./mvnw test`     | `./mvnw clean verify`     |
 
-Os relatórios de uma validação local anterior, em `target/surefire-reports`, registram **1.243 testes aprovados**, com zero falhas, erros e testes ignorados. [Guia de testes](src/test/README.md) · [Configuração do CI](CI.md).
+O CI executa `./mvnw clean verify` em Linux.
 
-O job **Backend Maven Verify** passou na execução **Backend CI #18** do repositório de origem, para o commit `9a410d8d86214179fd0ab17a54ebfcfb60fcbe5e`. A aprovação da revisão final da entrega permanece sem comprovação. [Execução Backend CI #18](https://github.com/VictorManoelSts/MaragoBus/actions/runs/46905071453).
+Em 04/12/2026, os 72 relatórios XML locais em `target/surefire-reports` somavam **1.257 testes**, com zero falhas, erros e ignorados. Os relatórios incluem `ReservasRestricoesPostgresConfigTest`, cujo fonte estava fora do Git na árvore de trabalho baseada em `78b10f8f9f400f915ee197609fab37454e6f0fb6`. O estado exato testado não foi registrado em um commit. [Guia de testes](src/test/README.md) · [Configuração do CI](CI.md)
+
+O job **Backend Maven Verify** passou na execução **Backend CI #18** do repositório de origem, para o commit `9a410d8d86214179fd0ab17a54ebfcfb60fcbe5e`. A revisão final ainda precisa de um `clean verify` com relatório vinculado ao seu SHA. A instalação também precisa ser executada em ambiente isolado, com clone e volume novos. [Execução Backend CI #18](https://github.com/VictorManoelSts/MaragoBus/actions/runs/46905071453)
 
 ## Integrantes e contribuições
 
@@ -283,7 +224,7 @@ O job **Backend Maven Verify** passou na execução **Backend CI #18** do reposi
 | Pedro Henrique Mendes de Oliveira | 01798100 | [Ikky07](https://github.com/Ikky07) |
 | Eduardo dos Santos Silva | 01793964 | A confirmar com o grupo |
 
-Os nomes e as matrículas seguem a identificação registrada nesta entrega. Os perfis vinculados foram conferidos pela autoria no GitHub.
+Os nomes completos e as matrículas seguem a identificação registrada nesta entrega. O histórico local registra nomes abreviados e identificadores de autoria, com grafias como `leonardo1730` e `Fabricio Henrique`. Em relação a Eduardo, o histórico contém `EduardoSantos` em commits de merge e `es518881-byte` na implementação da distribuição para o aluno. O vínculo entre esses identificadores e o perfil que deve constar na tabela segue pendente de confirmação pelo grupo.
 
 Exemplos de contribuições identificadas no histórico do backend pelos nomes e identificadores de autoria registrados nos commits:
 
@@ -305,10 +246,9 @@ Exemplos de contribuições identificadas no histórico do backend pelos nomes e
 ## Documentação complementar
 
 - [Contratos HTTP e exemplos](docs/API_BACKEND.md) · [Especificação técnica e funcional v1.2](docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md)
-- [Bootstrap ADMIN](docs/BOOTSTRAP_ADMIN.md) · [Migrações Flyway](docs/MIGRACAO_BANCO_LEGADO.md)
+- [Bootstrap ADMIN no Compose](docs/GUIA_BACKEND.md#4-criar-o-primeiro-admin) · [Runbook de migração de bancos legados](docs/MIGRACAO_BANCO_LEGADO.md)
 - [Ações de conta](docs/ACOES_DE_CONTA.md) · [Cadastro público e reemissão](docs/API_BACKEND.md#cadastro-público) · [Outbox](docs/RUNBOOK_EMAIL_OUTBOX.md)
 
 ### Documentos históricos
 
 - [Especificação técnica e funcional v1.1](docs/arquivo/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_1.md), base histórica da v1.2.
-- [Roteiro Docker da Aula 11](docs/arquivo/APRESENTACAO_DOCKER.md), preservado como registro da apresentação. Para executar a entrega, siga [Subir API e banco com Docker Compose](#3-subir-api-e-banco-com-docker-compose) neste README.

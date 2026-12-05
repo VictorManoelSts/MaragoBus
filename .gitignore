@@ -51,3 +51,27 @@ Desktop.ini
 *.swp
 *.swo
 *.bak
+
+# Local credentials and database exports
+credentials.local.*
+secrets.local.*
+secrets/
+tokens/
+token.json
+tokens.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.dump
+*.backup
+*.sql.gz
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+/backend/dumps/
+/backend/backups/
+*.jar
