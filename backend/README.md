@@ -74,7 +74,7 @@ Use Git, JDK 21 e Docker Desktop (Windows/macOS) ou Docker Engine com o plugin C
 No terminal, a partir do diretório onde deseja guardar o projeto, clone o [repositório oficial da disciplina](https://github.com/lfernandonassau/NBF202602011) e entre em `backend`:
 
 ```text
-git clone --branch main https://github.com/lfernandonassau/NBF202602011.git MaragoBus
+git clone --branch main https://github.com/lfernandonassau/NBF202602011.git
 cd MaragoBus/backend
 java -version
 docker compose version
@@ -222,7 +222,7 @@ O job **Backend Maven Verify** passou na execução **Backend CI #18** do reposi
 | Jonas Paulo da Silva | 01788350 | [jonaspds2004-svg](https://github.com/jonaspds2004-svg) |
 | Fabrício Henrique de Araújo Mangueira | 01778475 | [Jok4rr](https://github.com/Jok4rr) |
 | Pedro Henrique Mendes de Oliveira | 01798100 | [Ikky07](https://github.com/Ikky07) |
-| Eduardo dos Santos Silva | 01793964 | A confirmar com o grupo |
+| Eduardo dos Santos Silva | 01793964 | es518881-byte |
 
 Os nomes completos e as matrículas seguem a identificação registrada nesta entrega. O histórico local registra nomes abreviados e identificadores de autoria, com grafias como `leonardo1730` e `Fabricio Henrique`. Em relação a Eduardo, o histórico contém `EduardoSantos` em commits de merge e `es518881-byte` na implementação da distribuição para o aluno. O vínculo entre esses identificadores e o perfil que deve constar na tabela segue pendente de confirmação pelo grupo.
 
