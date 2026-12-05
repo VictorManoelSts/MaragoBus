@@ -14,6 +14,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -34,7 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(properties = "maragobus.reservas.instalar-restricoes=true")
 @Import({PostgresTestConfiguration.class, ReservaIntegrationTest.RelogioFixo.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReservaIntegrationTest {
@@ -163,6 +164,13 @@ class ReservaIntegrationTest {
                     () -> assertNull(reserva.getDataHoraCancelamento()));
         });
         assertThrows(RegraNegocioException.class, () -> service.cadastrar(alunoId, new CriacaoReservaRequest(data)));
+        var erro = assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO reservas (id, aluno_id, ponto_embarque_id, data_utilizacao, data_hora_reserva, status_reserva)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 'CONFIRMADA')
+                """, UUID.randomUUID(), alunoId, pontoId, data));
+        var causa = assertInstanceOf(PSQLException.class, erro.getMostSpecificCause());
+        assertEquals("23505", causa.getSQLState());
+        assertEquals("uk_reservas_aluno_data_confirmada", causa.getServerErrorMessage().getConstraint());
         transacao.executeWithoutResult(status -> assertEquals(1, reservas.count()));
     }
 

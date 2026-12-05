@@ -264,10 +264,12 @@ class JwtPostgresIntegrationTest {
         var sucessor = renovar(token, 200);
         assertEquals(prazo, jdbc.queryForObject("select expira_em from sessoes_autenticadas where id = ?",
                 java.sql.Timestamp.class, id));
+        // Use o mesmo relógio que a aplicação usa para validar a sessão.
+        var expiracao = java.sql.Timestamp.from(Instant.now());
         jdbc.update("""
                 update sessoes_autenticadas
-                set emitida_em = now() - interval '168 hours', expira_em = now() where id = ?
-                """, id);
+                set emitida_em = ?::timestamptz - interval '168 hours', expira_em = ? where id = ?
+                """, expiracao, expiracao, id);
         verificarAcesso(sucessor, 401);
         renovar(sucessor, 401);
     }

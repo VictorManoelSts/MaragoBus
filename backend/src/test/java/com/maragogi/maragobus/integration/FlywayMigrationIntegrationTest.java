@@ -2,10 +2,12 @@ package com.maragogi.maragobus.integration;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.postgresql.util.PSQLException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -19,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(properties = {
         "spring.flyway.enabled=true",
+        "maragobus.reservas.instalar-restricoes=true",
         "spring.flyway.locations=classpath:db/migration",
         "spring.flyway.baseline-on-migrate=true",
         "spring.flyway.baseline-version=1.0",
@@ -54,6 +57,16 @@ class FlywayMigrationIntegrationTest {
     @Test
     void deveDeixarInstalacaoDoGatilhoApenasComFlyway() {
         assertFalse(contexto.containsBean("garantirImutabilidadeEventosReserva"));
+    }
+
+    @Test
+    void deveDeixarInstalacaoDasRestricoesDeReservaApenasComFlyway() {
+        assertFalse(contexto.containsBean("garantirIndiceUnicoReservasConfirmadas"));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM flyway_schema_history WHERE version = '1.5' AND success
+                )
+                """, Boolean.class));
     }
 
     @Test
@@ -93,10 +106,13 @@ class FlywayMigrationIntegrationTest {
                 VALUES (?, ?, ?, DATE '2026-12-01', TIMESTAMP '2026-11-30 10:00:00', 'CONFIRMADA')
                 """, reserva1, alunoId, pontoId);
 
-        assertThrows(DataAccessException.class, () -> jdbc.update("""
+        var duplicata = assertThrows(DuplicateKeyException.class, () -> jdbc.update("""
                 INSERT INTO reservas (id, aluno_id, ponto_embarque_id, data_utilizacao, data_hora_reserva, status_reserva)
                 VALUES (?, ?, ?, DATE '2026-12-01', TIMESTAMP '2026-11-30 10:05:00', 'CONFIRMADA')
                 """, reserva2, alunoId, pontoId));
+        var causa = assertInstanceOf(PSQLException.class, duplicata.getMostSpecificCause());
+        assertEquals("23505", causa.getSQLState());
+        assertEquals("uk_reservas_aluno_data_confirmada", causa.getServerErrorMessage().getConstraint());
 
         jdbc.update("""
                 INSERT INTO reservas (id, aluno_id, ponto_embarque_id, data_utilizacao, data_hora_reserva, status_reserva)
