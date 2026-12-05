@@ -60,11 +60,19 @@ function beforeCpfInput(event: Event) {
 
 async function submit(event: Event) {
   if (submitting.value) return
+  const form = event.currentTarget as HTMLFormElement
+  // Autofill can update the inputs without firing an input event.
+  const fields = new FormData(form)
+  const credentials = {
+    cpf: cpfDigits(String(fields.get('username') ?? '')),
+    password: String(fields.get('password') ?? ''),
+  }
+  cpf.value = credentials.cpf
+  password.value = credentials.password
   submitting.value = true
   cpfTouched.value = true
   passwordTouched.value = true
   await nextTick()
-  const form = event.target as HTMLFormElement
   const invalid = form.querySelector<HTMLInputElement>('[aria-invalid="true"]')
   if (invalid) {
     submitting.value = false
@@ -84,7 +92,6 @@ async function submit(event: Event) {
     return
   }
   try {
-    const credentials = { cpf: cpf.value, password: password.value }
     const user = mustChange.value
       ? await session.changeRequiredPassword(credentials, nextPassword.value)
       : await session.login(credentials)

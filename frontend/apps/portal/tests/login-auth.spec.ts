@@ -52,6 +52,25 @@ describe('Integração do login com autenticação de desenvolvimento', () => {
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(2)
   })
 
+  it.each([false, true])('envia os valores visíveis quando o preenchimento não dispara input (senha anterior: %s)', async stale => {
+    const login = vi.spyOn(authService, 'login').mockRejectedValue(new AuthError())
+    const { wrapper } = await application()
+    const cpf = wrapper.get<HTMLInputElement>('#login-cpf')
+    const password = wrapper.get<HTMLInputElement>('#login-password')
+    if (stale) {
+      await cpf.setValue('90000000175')
+      await password.setValue('senha anterior')
+    }
+    cpf.element.value = '900.000.002-56'
+    password.element.value = ' Senha de teste! '
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(login).toHaveBeenCalledExactlyOnceWith({ cpf: '90000000256', password: ' Senha de teste! ' })
+    wrapper.unmount()
+  })
+
   it('mostra carregamento e impede envios duplicados, inclusive antes do próximo tick', async () => {
     let resolve!: (user: SessionUser) => void
     const login = vi.spyOn(authService, 'login').mockImplementation(() => new Promise(done => { resolve = done }))
