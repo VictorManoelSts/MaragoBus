@@ -2,7 +2,7 @@
 
 ## Login
 
-O login único fica no Portal em `/login`, inclusive quando o acesso começou pelo Admin. O formulário mantém apenas os 11 dígitos do CPF e aplica a máscara na apresentação. A edição e a colagem preservam o cursor pela posição relativa aos dígitos. Backspace e Delete junto aos separadores operam sobre o dígito adjacente. A validação local diferencia campo obrigatório, quantidade incorreta e CPF inválido, rejeitando sequências repetidas e verificando os dígitos verificadores.
+No modo simulado, o login fica no Portal em `/login`, inclusive quando o acesso começou pelo Admin. Com autenticação real habilitada, cada aplicação oferece sua própria rota `/login`. O formulário mantém apenas os 11 dígitos do CPF e aplica a máscara na apresentação. A edição e a colagem preservam o cursor pela posição relativa aos dígitos. Backspace e Delete junto aos separadores operam sobre o dígito adjacente. A validação local diferencia campo obrigatório, quantidade incorreta e CPF inválido, rejeitando sequências repetidas e verificando os dígitos verificadores.
 
 A senha exige conteúdo e segue para o serviço sem transformação, inclusive sem remover espaços. O formulário mantém a opção de exibir a senha, usa mensagens associadas aos campos e leva o foco ao primeiro campo inválido. No envio válido, o estado pendente evita duplicidade. Falhas de credenciais usam uma mensagem genérica, preservam os campos e levam o foco ao alerta. O sucesso limpa a senha e encaminha ao destino do perfil.
 
@@ -24,6 +24,21 @@ Os guards compartilhados usam os metadados de acesso da rota e restauram a sess�
 | Administrador (`admin`) | Rotas do Admin | `/` no Admin |
 
 O catálogo `/design-system` é público em desenvolvimento. Os redirects de compatibilidade passam pelo guard do destino final.
+
+## Navegação entre aplicações
+
+O módulo compartilhado [navigation.ts](../packages/shared/src/auth/navigation.ts)
+resolve `VITE_PORTAL_URL` e `VITE_ADMIN_URL`. Os valores aceitos são origens
+HTTP(S) sem credenciais, caminho, consulta ou fragmento, com uma barra final
+opcional. Uma configuração ausente ou vazia usa as portas 5173 e 5174 somente
+em desenvolvimento. Consulte a [configuração de build no README](../README.md#navegação-entre-portal-e-admin).
+
+As regras de perfil selecionam a aplicação e as rotas fixas da tabela acima ou
+`/login`. Os destinos externos são gerados a partir dessas rotas e das origens
+configuradas. Se a origem de destino estiver indisponível, o guard cancela a
+navegação externa, o formulário informa a indisponibilidade quando o login
+precisa dessa navegação e o link para a outra aplicação fica oculto. Os
+redirecionamentos internos do guard continuam pelo Vue Router.
 
 ## Limites e integração futura
 

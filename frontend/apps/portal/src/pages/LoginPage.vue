@@ -8,7 +8,7 @@ import { useSessionStore } from '@maragobus/shared/auth/session'
 import { ApiSessionError } from '@maragobus/shared/auth/api-session'
 import { realAuthAvailable, mockAuthAvailable } from '@maragobus/shared/auth/service'
 import { AuthError } from '@maragobus/shared/auth/contracts'
-import { authNavigation, profileDestination } from '@maragobus/shared/auth/navigation'
+import { authNavigation, externalDestination, profileDestination } from '@maragobus/shared/auth/navigation'
 
 const props = withDefaults(defineProps<{ application?: 'portal' | 'admin' }>(), { application: 'portal' })
 const session = useSessionStore()
@@ -22,7 +22,7 @@ const password = ref('')
 const nextPassword = ref('')
 const available = mockAuthAvailable || realAuthAvailable
 const mustChange = computed(() => session.user?.passwordChangeRequired === true)
-const otherLogin = computed(() => props.application === 'admin' ? 'http://localhost:5173/login' : 'http://localhost:5174/login')
+const otherLogin = computed(() => externalDestination(props.application === 'admin' ? 'portal' : 'admin', '/login'))
 const showPassword = ref(false)
 const cpfTouched = ref(false)
 const passwordTouched = ref(false)
@@ -96,17 +96,22 @@ async function submit(event: Event) {
       ? await session.changeRequiredPassword(credentials, nextPassword.value)
       : await session.login(credentials)
     if (!user || user.passwordChangeRequired) return
+    passwordTouched.value = false
     password.value = ''
     nextPassword.value = ''
     if (mockAuthAvailable) {
-      await authNavigation.afterLogin(user.role, router)
+      if (!await authNavigation.afterLogin(user.role, router)) {
+        throw new AuthError('A navegação para a outra aplicação está indisponível neste ambiente.')
+      }
       return
     }
     const destination = profileDestination(user.role)
     if (destination.application === props.application) await router.replace(destination.path)
     else {
       await session.logout().catch(() => {})
-      authNavigation.openExternal(destination.origin + '/login')
+      if (!authNavigation.redirectExternal(destination.application, '/login')) {
+        throw new AuthError('A navegação para a outra aplicação está indisponível neste ambiente.')
+      }
     }
   } catch (error) {
     authMessage.value = error instanceof AuthError || error instanceof ApiSessionError ? error.message : 'Não foi possível entrar. Tente novamente.'
@@ -184,7 +189,7 @@ async function submit(event: Event) {
         <BaseButton type="submit" class="w-full" :loading="submitting" :disabled="!available || submitting">
           {{ mustChange ? 'Alterar senha e entrar' : 'Entrar' }}
         </BaseButton>
-        <a v-if="realAuthAvailable && !mustChange" :href="otherLogin" class="text-center text-helper text-muted">
+        <a v-if="realAuthAvailable && !mustChange && otherLogin" :href="otherLogin" class="text-center text-helper text-muted">
           {{ application === 'admin' ? 'Acesso ao Portal' : 'Acesso administrativo' }}
         </a>
       </form>

@@ -165,6 +165,20 @@ Consulte o [Design System](docs/etapas/02-design-system.md) e a
 [paleta oficial](docs/etapas/04.1-paleta-oficial.md) para componentes, tokens e contraste.
 O catálogo `/design-system` fica disponível no Portal e no Admin apenas em desenvolvimento.
 
+## Navegação entre Portal e Admin
+
+O desenvolvimento usa `http://localhost:5173` para o Portal e `http://localhost:5174`
+para o Admin quando as variáveis de navegação estão vazias. Para personalizar as
+origens, defina `VITE_PORTAL_URL` e `VITE_ADMIN_URL` com os mesmos valores no
+`.env.local` de cada aplicação.
+
+Em produção, defina as duas origens do ambiente antes do build de cada aplicação,
+por variáveis do ambiente de build ou pelo arquivo `.env.production.local` de
+cada workspace. Use origens absolutas HTTP(S), com porta opcional e sem caminho
+além de uma barra final opcional. Alterações exigem um novo build. Uma origem
+ausente ou inválida desabilita a navegação externa para aquela aplicação.
+Consulte [Autenticação do frontend](docs/autenticacao-frontend.md#navegação-entre-aplicações).
+
 ## Integração REST futura
 
 Cada aplicação tem sua própria pasta `services/`, `stores/` e `.env.example`.

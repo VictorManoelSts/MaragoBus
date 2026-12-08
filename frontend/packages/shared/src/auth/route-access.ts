@@ -27,16 +27,16 @@ export function createAccessGuard(application: ApplicationId, pinia?: Pinia): Na
     const session = useSessionStore(pinia)
     await session.restore()
 
-    function redirect(destination: { application: ApplicationId; path: string; origin: string }) {
+    function redirect(destination: ReturnType<typeof profileDestination>) {
       if (destination.application === application) return { path: destination.path, replace: true }
-      authNavigation.openExternal(destination.origin + destination.path)
+      authNavigation.redirectExternal(destination.application, destination.path)
       return false
     }
 
     if (!session.authenticated) {
       if (to.meta.requiresAuth === false) return true
       if (realAuthAvailable) return { path: '/login', replace: true }
-      return redirect({ application: 'portal', path: '/login', origin: 'http://localhost:5173' })
+      return redirect({ application: 'portal', path: '/login' })
     }
     if (session.user?.passwordChangeRequired) {
       return to.meta.guestOnly ? true : { path: '/login', replace: true }

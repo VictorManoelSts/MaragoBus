@@ -7,9 +7,15 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-it.each(['student', 'driver', 'admin'])('não aceita cookie mock de %s nas rotas de produção', async role => {
+it.each([
+  { role: 'student', portalUrl: 'https://portal.example.test', expected: 'https://portal.example.test/login' },
+  { role: 'driver', portalUrl: undefined, expected: undefined },
+  { role: 'admin', portalUrl: 'https://portal.example.test/unexpected', expected: undefined },
+])('respeita a configuração de navegação em produção com cookie mock de $role', async ({ role, portalUrl, expected }) => {
   vi.stubEnv('DEV', false)
   vi.stubEnv('PROD', true)
+  vi.stubEnv('VITE_API_BASE_URL', undefined)
+  vi.stubEnv('VITE_PORTAL_URL', portalUrl)
   vi.resetModules()
   const { createPortalRouter } = await import('../../../apps/portal/src/router')
   const { createAdminRouter } = await import('../../../apps/admin/src/router')
@@ -29,5 +35,6 @@ it.each(['student', 'driver', 'admin'])('não aceita cookie mock de %s nas rotas
   }
   await admin.push('/alunos')
   expect(admin.currentRoute.value.matched).toHaveLength(0)
-  expect(external).toHaveBeenCalledExactlyOnceWith('http://localhost:5173/login')
+  if (expected) expect(external).toHaveBeenCalledExactlyOnceWith(expected)
+  else expect(external).not.toHaveBeenCalled()
 })
