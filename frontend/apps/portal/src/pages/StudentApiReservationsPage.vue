@@ -85,7 +85,7 @@ async function cancelReservation() {
 }
 
 async function logout() {
-  await session.logout().catch(() => {})
+  await session.logout()
   await router.replace('/login')
 }
 </script>

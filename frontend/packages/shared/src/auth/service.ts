@@ -36,18 +36,14 @@ export const authService = {
     if (mockAuthAvailable) return (await import('./mock')).mockAuthService.login(credentials)
     const session = realClient()
     await session.login(credentials)
-    try {
-      return await readSession()
-    } catch (error) {
-      await session.logout().catch(() => {})
-      throw error
-    }
+    return readSession()
   },
   async restore(): Promise<SessionUser | null> {
     if (mockAuthAvailable) return (await import('./mock')).mockAuthService.restore()
     if (!client?.hasSession()) return null
     return readSession()
   },
+  hasApiSession: () => client?.hasSession() === true,
   request(path: string, init?: RequestInit) {
     return realClient().request(path, init)
   },

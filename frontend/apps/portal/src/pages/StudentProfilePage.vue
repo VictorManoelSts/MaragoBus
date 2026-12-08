@@ -62,7 +62,7 @@ function discard() {
 }
 
 async function logout() {
-  await session.logout().catch(() => {})
+  await session.logout()
   await authNavigation.afterLogout(router)
 }
 </script>

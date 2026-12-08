@@ -25,7 +25,7 @@ export function createAccessGuard(application: ApplicationId, pinia?: Pinia): Na
   return async to => {
     if (to.meta.requiresAuth === false && !to.meta.guestOnly) return true
     const session = useSessionStore(pinia)
-    await session.restore()
+    if (!session.unavailable) await session.restore()
 
     function redirect(destination: ReturnType<typeof profileDestination>) {
       if (destination.application === application) return { path: destination.path, replace: true }
@@ -43,7 +43,7 @@ export function createAccessGuard(application: ApplicationId, pinia?: Pinia): Na
     }
     if (realAuthAvailable && profileDestination(session.user!.role).application !== application) {
       const destination = profileDestination(session.user!.role)
-      await session.logout().catch(() => {})
+      if (!await session.logout()) return to.meta.guestOnly ? true : { path: '/login', replace: true }
       return redirect({ ...destination, path: '/login' })
     }
     if (to.meta.guestOnly || !hasRouteAccess(to.meta, session.user)) {

@@ -8,7 +8,7 @@ import { authNavigation } from '../auth/navigation'
 const session = useSessionStore()
 const router = useRouter()
 async function logout() {
-  await session.logout().catch(() => {})
+  await session.logout()
   if (mockAuthAvailable) await authNavigation.afterLogout(router)
   else await router.replace('/login')
 }

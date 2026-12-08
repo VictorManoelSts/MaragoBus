@@ -13,6 +13,10 @@ export class ApiSessionError extends HttpError {
   }
 }
 
+export function isExpiredSession(error: unknown): error is ApiSessionError {
+  return error instanceof ApiSessionError && error.status === 401
+}
+
 function expired() {
   return new ApiSessionError(401, 'Sessão expirada. Entre novamente.')
 }
@@ -42,8 +46,11 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     headers.delete('Authorization')
     if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
     try {
-      return await fetcher(url.href, { ...init, headers, credentials: 'omit', redirect: 'error' })
+      const timeout = AbortSignal.timeout(15_000)
+      const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+      return await fetcher(url.href, { ...init, signal, headers, credentials: 'omit', redirect: 'error' })
     } catch {
+      if (init.signal?.aborted) throw init.signal.reason
       throw connectionError(ApiSessionError)
     }
   }
@@ -67,19 +74,21 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     return { accessToken: pair.accessToken, refreshToken: pair.refreshToken }
   }
 
+  async function refreshTokens(previous: TokenPair) {
+    return readTokens(await post('/api/auth/refresh', { refreshToken: previous.refreshToken }))
+  }
+
   function renew(current: number, previous: TokenPair) {
     if (current !== revision || !tokens) throw expired()
     if (tokens !== previous) return Promise.resolve(tokens)
     if (!refresh) {
       refresh = (async () => {
         try {
-          const next = await readTokens(await post('/api/auth/refresh', { refreshToken: previous.refreshToken }))
-          if (current !== revision) throw expired()
-          tokens = next
+          const next = await refreshTokens(previous)
+          if (current === revision) tokens = next
           return next
         } catch (error) {
-          // The server may already have rotated the token. Reusing it could revoke the session.
-          if (current === revision) clear()
+          if (current === revision && isExpiredSession(error)) clear()
           throw error
         } finally {
           if (current === revision) refresh = undefined
@@ -106,6 +115,7 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
     if (current !== revision) throw expired()
     if (response.status !== 401) return response
     const next = await renew(current, previous)
+    if (current !== revision) throw expired()
     const retried = await send(path, init, next.accessToken)
     if (current !== revision) throw expired()
     if (retried.status === 401) {
@@ -116,15 +126,17 @@ export function createApiSession(baseUrl: string, fetcher: typeof fetch = fetch)
   }
 
   async function logout() {
-    const current = revision
-    try {
-      if (tokens) {
-        const response = await request('/api/auth/logout', { method: 'POST' })
-        if (!response.ok) throw await readHttpError(response, { ErrorType: ApiSessionError })
-      }
-    } finally {
-      if (current === revision) clear()
+    const previous = tokens
+    const renewal = refresh
+    clear()
+    if (!previous) return
+
+    const revoke = (pair: TokenPair) => send('/api/auth/logout', { method: 'POST' }, pair.accessToken)
+    let response = await revoke(previous)
+    if (response.status === 401) {
+      response = await revoke(await (renewal ?? refreshTokens(previous)))
     }
+    if (!response.ok) throw await readHttpError(response, { ErrorType: ApiSessionError })
   }
 
   async function changeRequiredPassword(senhaAtual: string, novaSenha: string) {

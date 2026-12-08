@@ -7,6 +7,7 @@ export { default as BaseBadge } from './components/BaseBadge.vue'
 export { default as BaseAlert } from './components/BaseAlert.vue'
 export { default as BaseModal } from './components/BaseModal.vue'
 export { default as MockSessionControls } from './components/MockSessionControls.vue'
+export { default as SessionRecovery } from './components/SessionRecovery.vue'
 export type { ApplicationId } from './types'
 export type {
   BadgeVariant, BrandVariant, ButtonIcon, ButtonVariant, ControlSize,

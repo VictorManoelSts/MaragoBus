@@ -108,7 +108,7 @@ async function submit(event: Event) {
     const destination = profileDestination(user.role)
     if (destination.application === props.application) await router.replace(destination.path)
     else {
-      await session.logout().catch(() => {})
+      if (!await session.logout()) return
       if (!authNavigation.redirectExternal(destination.application, '/login')) {
         throw new AuthError('A navegação para a outra aplicação está indisponível neste ambiente.')
       }
