@@ -74,7 +74,7 @@ Use Git, JDK 21 e Docker Desktop (Windows/macOS) ou Docker Engine com o plugin C
 No terminal, a partir do diretório onde deseja guardar o projeto, clone o [repositório oficial da disciplina](https://github.com/lfernandonassau/NBF202602011) e entre em `backend`:
 
 ```text
-git clone --branch main https://github.com/lfernandonassau/NBF202602011.git
+git clone --branch main https://github.com/lfernandonassau/NBF202602011.git MaragoBus
 cd MaragoBus/backend
 java -version
 docker compose version
