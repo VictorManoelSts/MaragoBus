@@ -15,7 +15,7 @@ docker info
 
 Se o Windows não reconhecer `docker`, reabra o terminal após instalar o Docker Desktop. Em uma instalação por usuário, localize `docker.exe` na pasta do Docker Desktop e adicione `resources/bin` ao PATH do terminal. Confira novamente com `docker compose version`.
 
-A entrega usa a porta `18083`, publicada somente em loopback. Se estiver ocupada, libere-a antes de iniciar o projeto.
+A configuração local usa a porta `18083`, publicada somente em loopback. Se estiver ocupada, libere-a antes de iniciar o projeto.
 
 ## 2. Gerar as credenciais locais
 
@@ -51,11 +51,11 @@ Em um banco sem ADMIN, siga o [bootstrap no Docker Compose](BOOTSTRAP_ADMIN.md#p
 | `cpfAluno`, `senhaAluno` | CPF válido com 11 dígitos e senha. Use o mesmo par no cadastro e no login. |
 | `cpfMotorista`, `senhaMotorista` | CPF válido com 11 dígitos e senha. Use uma conta existente ou cadastre uma na etapa 04. |
 
-Use CPFs distintos e e-mails livres para os novos cadastros. O login salva o token do perfil e **Authorization** já está configurada para usá-lo. Guarde credenciais, tokens e respostas de login no computador da apresentação.
+Use CPFs distintos e e-mails livres para os novos cadastros. O login salva o token do perfil e **Authorization** já está configurada para usá-lo. Guarde credenciais, tokens e respostas de login no ambiente local.
 
 Envie as operações de escrita individualmente com **Send**. Se usar o **Collection Runner**, selecione somente a pasta **00 — Verificar ambiente**, que contém as consultas públicas. O Swagger está em `http://127.0.0.1:18083/swagger-ui/index.html`.
 
-## 6. Apresentar os fluxos por perfil
+## 6. Validar os fluxos por perfil
 
 1. **Entrar como ADMIN.** Em banco preparado, abra **01 — Login ADMIN** e envie **01.05** com a senha definitiva. Espere `200` e envie **01.06** para conferir o perfil e a sessão liberada. Somente na primeira instalação, siga o [procedimento de bootstrap](#4-criar-o-primeiro-admin) e envie **01.01–01.04** na API normal. Espere `200`, `200` com troca obrigatória, `403` e `204`, respectivamente. Continue em **01.05**.
 2. **Preparar os vínculos.** Em **02.01–02.04**, confira os nomes na aba **Body** e envie na ordem. Cada `201` salva um ID. A oferta usa os IDs do curso e da faculdade. Para reaproveitar o catálogo, use **02.05–02.08** e preencha no ambiente `cursoOfertadoId` e `pontoEmbarqueId` de registros ativos.
@@ -64,7 +64,7 @@ Envie as operações de escrita individualmente com **Send**. Se usar o **Collec
 5. **Entrar como ALUNO.** Para um aluno já cadastrado, comece em **05.01** com o CPF e a senha da conta. Após o `200`, envie **05.02**. O script valida e salva `alunoId` a partir de `id` na raiz da resposta. Em `perfilAluno`, lê `cursoOfertadoId`, `cursoId`, `faculdadeId` e `pontoEmbarquePadraoId`, que é salvo como `pontoEmbarqueId`. Os IDs são recuperados mesmo com essas variáveis inicialmente vazias.
 6. **Criar reserva.** Envie **06.01** para ver o painel. Dentro da janela de reservas, envie **06.02**. Espere `200` e `statusReserva: CONFIRMADA`. A resposta salva `reservaId` e `dataViagem`. Use **06.03** para ver o histórico.
 7. **Visualizar como MOTORISTA.** Envie **07.01** e espere `200`. Envie **08.01** para o resumo e **08.02** para a lista de passageiros. Os filtros usam a data, a faculdade e o ponto da reserva. Confira o nome do aluno e o `reservaId` na resposta.
-8. **Demonstrar permissões e encerrar.** **09.01–09.02** retornam `401` sem token e `403` com token de ALUNO na rota do ADMIN. **09.03** exige um CPF de motorista já cadastrado e um e-mail livre para demonstrar `409`. **09.04–09.05** demonstram `400` por dados inválidos. Cada `204` em **10.01–10.03** encerra a sessão do perfil e limpa seu token local.
+8. **Validar permissões e encerrar.** **09.01–09.02** retornam `401` sem token e `403` com token de ALUNO na rota do ADMIN. **09.03** exige um CPF de motorista já cadastrado e um e-mail livre para verificar `409`. **09.04–09.05** retornam `400` por dados inválidos. Cada `204` em **10.01–10.03** encerra a sessão do perfil e limpa seu token local.
 
 Se a sessão expirar, reenvie o login do perfil correspondente. Em um erro inesperado, confira o status e a mensagem no corpo da resposta.
 
@@ -72,7 +72,9 @@ Se a sessão expirar, reenvie o login do perfil correspondente. Em um erro inesp
 
 A janela abre **às 17h do dia de transporte anterior**, inclusive, e fecha **às 11h do dia de utilização**, exclusive, no fuso **America/Maceio**. Sábados, domingos e datas cadastradas como sem funcionamento ficam fora do calendário de transporte. Por exemplo, para uma segunda-feira sem bloqueio com a sexta anterior em funcionamento, a janela vai de sexta às 17h até segunda às 11h. A criação usa o horário real do servidor e depende de conta ativa, vínculo e ponto ativos, ausência de suspensão para a data e inexistência de outra reserva confirmada. O POST recebe o ponto e escolhe a data de utilização no servidor.
 
-Fora da janela, apresente cadastros, logins, sessão, perfil, painel, histórico e as validações da pasta 09. Uma tentativa manual de reserva fora da janela com vínculos válidos retorna `409` por regra de negócio. Mostre as consultas do motorista com uma data útil sem bloqueio em `dataViagem`. Um grupo sem reservas confirmadas retorna lista vazia e total zero. Para mostrar um passageiro fora da janela, crie a reserva antes, enquanto a janela estiver aberta, preserve o volume e reutilize a data e os filtros. Para consultar outra data depois de uma reserva, limpe `reservaId` no ambiente para desativar a conferência específica daquele passageiro.
+Fora da janela, valide cadastros, logins, sessão, perfil, painel, histórico e as validações da pasta 09. Uma tentativa manual de reserva fora da janela com vínculos válidos retorna `409` por regra de negócio. Execute as consultas do motorista com uma data útil sem bloqueio em `dataViagem`. Um grupo sem reservas confirmadas retorna lista vazia e total zero. Para verificar um passageiro fora da janela, crie a reserva antes, enquanto a janela estiver aberta, preserve o volume e reutilize a data e os filtros. Para consultar outra data depois de uma reserva, limpe `reservaId` no ambiente para desativar a conferência específica daquele passageiro.
+
+A v1.3 prevê que uma suspensão aplicada antes das 11h em dia operacional inclua a data corrente. Aplicações a partir das 11h ou em dia sem operação começam no próximo dia operacional. O ambiente deste guia executa o fluxo legado. Consulte o [contrato previsto e as rotas atuais](API_BACKEND.md#suspensões-e-advertências-no-checkout).
 
 ## 8. Executar testes, parar e reiniciar
 

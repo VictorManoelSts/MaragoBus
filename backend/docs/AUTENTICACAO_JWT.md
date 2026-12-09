@@ -37,8 +37,8 @@ A migração Flyway V1.7 cria as tabelas de sessão e refresh. O PostgreSQL guar
 | Perfil | Acesso |
 | --- | --- |
 | ALUNO | Próprio perfil em `/api/alunos/me/perfil`, próprias reservas em `/api/reservas` e avisos destinados a alunos. |
-| MOTORISTA | Listas em `/api/motorista/reservas`, consulta por data, edição do rascunho e publicação em `/api/motorista/distribuicoes`, envio de solicitações de advertência. |
-| ADMIN | Usuários, catálogos, calendário, avisos administrativos, decisões de cadastro, análise de solicitações de advertência e suspensões. O acesso a cancelamento de reservas e a mutações de distribuição é recusado. |
+| MOTORISTA | Listas em `/api/motorista/reservas`, consulta por data, edição do rascunho e publicação em `/api/motorista/distribuicoes`. |
+| ADMIN | Usuários, catálogos, calendário, avisos administrativos, decisões de cadastro, gestão de suspensões do fluxo legado. O acesso a cancelamento de reservas e a mutações de distribuição é recusado. |
 
 A solicitação de cadastro e a verificação de e-mail continuam acessíveis antes do login. Nas decisões administrativas, o UUID do responsável vem do principal autenticado. Os IDs de alunos, reservas e outros recursos presentes em URLs e payloads identificam o alvo da operação.
 
@@ -47,3 +47,7 @@ A solicitação de cadastro e a verificação de e-mail continuam acessíveis an
 `CORS_ALLOWED_ORIGINS` controla as origens autorizadas. Fora dos perfis locais, a lista padrão é vazia. As credenciais são transmitidas explicitamente no cabeçalho Bearer ou no corpo JSON do login e do refresh. A cadeia de `/api/**` dispensa CSRF porque o navegador não anexa essas credenciais automaticamente. A cadeia fora da API mantém o filtro CSRF. Use HTTPS fora do loopback e mantenha cabeçalhos de autenticação e corpos dessas rotas fora da captura de logs e traces.
 
 O roteiro de testes usa loopback e PostgreSQL descartável com contas fictícias. [Testes e Newman](../src/test/README.md)
+
+## Suspensões previstas na v1.3
+
+A suspensão de transporte preserva login, sessão e acesso à conta elegível. O ALUNO consulta exclusivamente seu histórico e aviso. Apenas ADMIN aplica, revisa, anula e consulta a trilha administrativa. A condição de aluno ativo é verificada na aplicação. Desativação e reativação seguem as regras de conta e mantêm a suspensão em curso. As permissões do fluxo legado disponível no checkout constam do [guia da API](API_BACKEND.md#suspensões-e-advertências-no-checkout).

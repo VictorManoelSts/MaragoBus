@@ -1,5 +1,7 @@
 # MaragoBus — Especificação Técnica e Funcional do Back-end
 
+> **Versão histórica.** A [v1.3 vigente](MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_3.md) substitui esta edição como referência normativa.
+
 **Versão:** 1.2 — regras aprovadas e estado de conformidade do backend  
 **Base documental:** [v1.1 consolidada em 22/11/2026](arquivo/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_1.md)\
 **Registro normativo:** DEC-001 a DEC-049  

@@ -1,16 +1,14 @@
 # MaragoBus · Backend
 
-Entrega final da disciplina **Back-End Frameworks** · 04/12/2026
-
 O MaragoBus centraliza a operação do transporte universitário de Maragogi. Resolve a dispersão das informações sobre quem vai utilizar o transporte, onde embarca e qual motorista atende cada faculdade. A API permite que os alunos reservem o transporte, que os motoristas consultem e organizem a demanda do dia e que a administração gerencie cadastros, calendário, comunicação e ocorrências.
 
 ## Funcionalidades por perfil
 
 | Perfil    | Funcionalidades                                                                                                                                                                                                                                                         |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ADMIN     | Gerenciar usuários, faculdades, cursos, ofertas e pontos de embarque. Analisar solicitações de cadastro e de advertência, definir duração de suspensões, cadastrar e reativar datas sem funcionamento, publicar e arquivar avisos, consultar distribuição e históricos. |
+| ADMIN     | Gerenciar usuários, faculdades, cursos, ofertas e pontos de embarque. Analisar solicitações de cadastro, cadastrar e reativar datas sem funcionamento, publicar e arquivar avisos, consultar distribuição e históricos. |
 | ALUNO     | Consultar e editar os campos permitidos do perfil, consultar catálogos ativos, criar reserva, consultar painel e histórico, alterar ponto e cancelar reserva, consultar avisos e marcar leitura, consultar a distribuição publicada para sua reserva confirmada do dia. |
-| MOTORISTA | Consultar resumo por faculdade e ponto e lista de passageiros confirmados, solicitar advertência e gerenciar a distribuição diária compartilhada, com rascunho, publicação, reabertura e histórico.                                                                     |
+| MOTORISTA | Consultar resumo por faculdade e ponto e lista de passageiros confirmados, gerenciar a distribuição diária compartilhada, com rascunho, publicação, reabertura e histórico.                                                                     |
 
 O fluxo público inclui consulta às ofertas de curso e solicitação de cadastro, com confirmação de e-mail e decisão administrativa. A consulta às ofertas também aceita JWT de ALUNO. O catálogo de pontos de embarque exige JWT de ALUNO. Os usuários autenticados têm acesso aos fluxos de sessão e de conta aplicáveis.
 
@@ -37,7 +35,7 @@ Os controllers recebem HTTP e validam DTOs de entrada. Os services decidem regra
 | `Reserva`, `EventoReserva`                              | A reserva referencia aluno e ponto em `@ManyToOne` e guarda dados acadêmicos da operação como snapshot. Eventos documentam as transições.    |
 | `DistribuicaoTransporte`, `ItemDistribuicaoTransporte`  | Cada item referencia distribuição, faculdade e motorista em `@ManyToOne`. O histórico registra as revisões.                                  |
 | `AvisoAdministrativo`, `LeituraAvisoAluno`              | O aviso tem autor e pode ter faculdade de destino. A leitura associa aviso e aluno.                                                          |
-| `SolicitacaoAdvertencia`, `Advertencia`, `Suspensao`    | A solicitação referencia aluno e motorista. A advertência tem vínculo único com a solicitação aprovada e pode ser vinculada a uma suspensão. |
+| `Suspensao` | Legado implementado: aplicação a partir de pendência vinculada a advertências. A v1.3 prevê vínculo direto ao aluno, com datas operacionais e eventos próprios. |
 | `DataSemFuncionamento`, `HistoricoDataSemFuncionamento` | Registram bloqueios de datas e eventos de calendário com autoria administrativa.                                                             |
 
 DTOs de entrada e saída definem o contrato HTTP e controlam os campos expostos. `@Valid`, `@NotNull` e restrições como `@Min` e `@Max` validam campos e parâmetros. O `GlobalExceptionHandler` centraliza a saída de erros da aplicação. A API usa respostas como 400 para entrada inválida, 401 para credencial ausente ou inválida, 403 para acesso negado, 404 para recurso ausente e 409 para conflitos de negócio. Consulte os formatos por rota no [contrato HTTP](docs/API_BACKEND.md).
@@ -52,7 +50,7 @@ Listagens usam `page` a partir de 0 e devolvem `content` e metadados em `page`. 
 - **Calendário.** O transporte considera segunda a sexta, excluindo as datas bloqueadas. O ADMIN cadastra bloqueios e pode reativar datas com histórico. O bloqueio afeta reservas futuras atingidas.
 - **Distribuição.** No dia de transporte, a partir das 11h e antes da meia-noite, o MOTORISTA pode editar, publicar e reabrir a distribuição. O serviço usa versão esperada para detectar concorrência. A reabertura preserva a última publicação. Mudanças operacionais podem desatualizá-la. O ADMIN consulta em modo de leitura e o ALUNO vê o estado referente à sua reserva confirmada de hoje.
 - **Avisos.** O ADMIN publica, edita, arquiva e consulta versões de avisos gerais ou direcionados a uma faculdade. O ALUNO consulta os avisos aplicáveis e registra leitura.
-- **Advertências e suspensões.** O MOTORISTA relata uma ocorrência com data do fato. O ADMIN aprova ou recusa. Três advertências aprovadas e ainda disponíveis geram uma suspensão pendente. O ADMIN define 1, 3 ou 5 dias de transporte efetivo. A aplicação preserva a reserva do próprio dia e cancela reservas futuras atingidas, sem contar fins de semana ou dias bloqueados.
+- **Suspensões.** O checkout ainda usa o fluxo legado de advertências. A aplicação direta por ADMIN, os novos estados e o autoatendimento são previstos na [especificação v1.3](docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_3.md#8-suspensões-administrativas).
 - **Conta e cadastro.** Os fluxos com e-mail usam tokens de ação e outbox. O cadastro público exige verificação de e-mail antes da aprovação pelo ADMIN.
 
 ## Estrutura de diretórios
@@ -62,16 +60,16 @@ Listagens usam `page` a partir de 0 e devolvem `content` e metadados em `page`. 
 | `src/main/java/com/maragogi/maragobus/` | Controllers, services, repositories, entidades, DTOs e configuração. |
 | `src/main/resources/` | Configuração Spring Boot e migrations em `db/migration/`. |
 | `src/test/` | Testes automatizados e documentação da suíte. |
-| `docs/` e `docs/postman/` | Guia de instalação, contratos e arquivos Postman da entrega. |
+| `docs/` e `docs/postman/` | Guia de instalação, contratos e arquivos Postman do backend. |
 | `Dockerfile` e `../docker-compose.yaml` | Imagem da API e ambiente integrado. |
 
 ## Instalação com Docker Compose
 
 ### 1. Preparar e clonar
 
-Use Git, JDK 21 e Docker Desktop (Windows/macOS) ou Docker Engine com o plugin Compose (Linux). O Compose deve ser v2 com suporte a `up --wait`. Use o Postman Desktop para o roteiro de demonstração e OpenSSL caso gere o ambiente pelo terminal Linux/macOS. O primeiro build precisa de acesso ao Maven, ao registro de imagens e ao repositório de pacotes da imagem base.
+Use Git, JDK 21 e Docker Desktop (Windows/macOS) ou Docker Engine com o plugin Compose (Linux). O Compose deve ser v2 com suporte a `up --wait`. Use o Postman Desktop para o roteiro de validação local e OpenSSL caso gere o ambiente pelo terminal Linux/macOS. O primeiro build precisa de acesso ao Maven, ao registro de imagens e ao repositório de pacotes da imagem base.
 
-No terminal, a partir do diretório onde deseja guardar o projeto, clone o [repositório oficial da disciplina](https://github.com/lfernandonassau/NBF202602011) e entre em `backend`:
+No terminal, a partir do diretório onde deseja guardar o projeto, clone o [repositório de origem](https://github.com/lfernandonassau/NBF202602011) e entre em `backend`:
 
 ```text
 git clone --branch main https://github.com/lfernandonassau/NBF202602011.git MaragoBus
@@ -156,7 +154,7 @@ Confirme HTTP `200` com `status: UP` em <http://127.0.0.1:18083/actuator/health>
 
 Abra o [Swagger UI](http://127.0.0.1:18083/swagger-ui/index.html). No Postman Desktop, use **Import** para carregar a [coleção guiada](docs/postman/docker-compose.postman_collection.json) e o [ambiente docker-compose](docs/postman/docker-compose.postman_environment.json). Selecione **docker-compose**, mantenha `baseUrl` como `http://127.0.0.1:18083` e preencha localmente os CPFs e senhas dos três perfis, incluindo `senhaAdminInicial` para o primeiro login na API normal. Envie **00.01** para conferir a saúde da API.
 
-### Demonstração
+### Validação local com Postman
 
 Envie as requisições individualmente com **Send**. Os logins salvam os tokens no ambiente e os cadastros capturam os IDs usados nos passos seguintes. [Configuração detalhada do Postman](docs/GUIA_BACKEND.md#5-abrir-swagger-e-configurar-o-postman)
 
@@ -165,7 +163,7 @@ Envie as requisições individualmente com **Send**. Os logins salvam os tokens 
 3. **RESERVA.** Envie **06.02** dentro da janela descrita em [Regras de negócio](#regras-de-negócio). Espere HTTP `200` e `statusReserva: CONFIRMADA`. A coleção captura a data de utilização. Use **06.03** para ver o histórico.
 4. **MOTORISTA.** Entre em **07.01**. Consulte o resumo em **08.01** e confirme o passageiro em **08.02**, com a data e os filtros da reserva.
 
-Fora da janela, uma nova reserva retorna `409`. Para demonstrar um passageiro nesse horário, prepare a reserva dentro da janela e preserve o volume e os filtros. [Roteiro por perfil](docs/GUIA_BACKEND.md#6-apresentar-os-fluxos-por-perfil)
+Fora da janela, uma nova reserva retorna `409`. Para validar a consulta de passageiros nesse horário, prepare a reserva dentro da janela e preserve o volume e os filtros. [Roteiro por perfil](docs/GUIA_BACKEND.md#6-validar-os-fluxos-por-perfil)
 
 ## Parar e retomar
 
@@ -186,11 +184,10 @@ Use `stop` para parar e `up -d --wait` para iniciar novamente com o mesmo volume
 | ADMIN       | `GET /api/solicitacoes-cadastro`; `POST /api/solicitacoes-cadastro/{id}/aprovar`; `POST /api/solicitacoes-cadastro/{id}/rejeitar`.                                                                                                           |
 | ADMIN       | `GET` e `POST /api/datas-sem-funcionamento`; `PUT /api/datas-sem-funcionamento/{id}/reativacao`; `GET /api/datas-sem-funcionamento/{id}/historico`.                                                                                          |
 | ADMIN       | `GET` e `POST /api/avisos`; `PUT /api/avisos/{id}`; `POST /api/avisos/{id}/arquivar`; `GET /api/avisos/{id}/historico`.                                                                                                                      |
-| ADMIN       | `GET /api/solicitacoes-advertencia/pendentes`; `POST /api/solicitacoes-advertencia/{id}/aprovar`; `POST /api/solicitacoes-advertencia/{id}/recusar`; `GET /api/suspensoes`; `POST /api/suspensoes/{id}/duracao`.                             |
 | ADMIN       | `GET /api/admin/distribuicoes/{data}`; `GET /api/admin/distribuicoes/{data}/historico`.                                                                                                                                                      |
 | ALUNO       | `GET /api/catalogo/pontos-embarque`; `GET` e `PUT /api/alunos/me/perfil`; `POST /api/reservas`; `GET /api/reservas/atual`; `GET /api/reservas/historico`; `PATCH /api/reservas/{id}/ponto`; `POST /api/reservas/{id}/cancelamento`.          |
 | ALUNO       | `GET /api/alunos/distribuicao`; `GET /api/avisos/aluno`; `POST /api/avisos/{id}/leitura`.                                                                                                                                                    |
-| MOTORISTA   | `GET /api/motorista/reservas/resumo`; `GET /api/motorista/reservas/passageiros`; `POST /api/solicitacoes-advertencia`.                                                                                                                       |
+| MOTORISTA   | `GET /api/motorista/reservas/resumo`; `GET /api/motorista/reservas/passageiros`.                                                                                                                       |
 | MOTORISTA   | `GET /api/motorista/distribuicoes/{data}`; `GET /api/motorista/distribuicoes/{data}/historico`; `PUT /api/motorista/distribuicoes/rascunho`; `POST /api/motorista/distribuicoes/publicacao`; `POST /api/motorista/distribuicoes/reabertura`. |
 
 ## Testes e integração contínua
@@ -208,24 +205,22 @@ Em 04/12/2026, os 72 relatórios XML locais em `target/surefire-reports` somavam
 
 O job **Backend Maven Verify** passou na execução **Backend CI #18** do repositório de origem, para o commit `9a410d8d86214179fd0ab17a54ebfcfb60fcbe5e`. A revisão final ainda precisa de um `clean verify` com relatório vinculado ao seu SHA. A instalação também precisa ser executada em ambiente isolado, com clone e volume novos. [Execução Backend CI #18](https://github.com/VictorManoelSts/MaragoBus/actions/runs/46905071453)
 
-## Integrantes e contribuições
+## Contribuições
 
-| Nome completo | Matrícula | Perfil GitHub |
-| --- | --- | --- |
-| Victor Manoel dos Santos | 01774375 | [VictorManoelSts](https://github.com/VictorManoelSts) |
-| Leonardo José Mendes da Silva Filho | 01801283 | [Leonardo1730](https://github.com/Leonardo1730) |
-| João Pedro Rodrigues Araújo | 01775975 | [joaopedro123-svg](https://github.com/joaopedro123-svg) |
-| Jonas Paulo da Silva | 01788350 | [jonaspds2004-svg](https://github.com/jonaspds2004-svg) |
-| Fabrício Henrique de Araújo Mangueira | 01778475 | [Jok4rr](https://github.com/Jok4rr) |
-| Pedro Henrique Mendes de Oliveira | 01798100 | [Ikky07](https://github.com/Ikky07) |
-| Eduardo dos Santos Silva | 01793964 | es518881-byte |
-
-Os nomes completos e as matrículas seguem a identificação registrada nesta entrega. O histórico local registra nomes abreviados e identificadores de autoria, com grafias como `leonardo1730` e `Fabricio Henrique`. Em relação a Eduardo, o histórico contém `EduardoSantos` em commits de merge e `es518881-byte` na implementação da distribuição para o aluno. O vínculo entre esses identificadores e o perfil que deve constar na tabela segue pendente de confirmação pelo grupo.
+| Nome | Perfil GitHub |
+| --- | --- |
+| Victor Manoel dos Santos | [VictorManoelSts](https://github.com/VictorManoelSts) |
+| Leonardo José Mendes da Silva Filho | [Leonardo1730](https://github.com/Leonardo1730) |
+| João Pedro Rodrigues Araújo | [joaopedro123-svg](https://github.com/joaopedro123-svg) |
+| Jonas Paulo da Silva | [jonaspds2004-svg](https://github.com/jonaspds2004-svg) |
+| Fabrício Henrique de Araújo Mangueira | [Jok4rr](https://github.com/Jok4rr) |
+| Pedro Henrique Mendes de Oliveira | [Ikky07](https://github.com/Ikky07) |
+| Eduardo dos Santos Silva | es518881-byte |
 
 Exemplos de contribuições identificadas no histórico do backend pelos nomes e identificadores de autoria registrados nos commits:
 
 - Victor Manoel configurou Swagger e OpenAPI. [Commit 2422281](https://github.com/lfernandonassau/NBF202602011/commit/24222817d1cd7ce6ca15a9812b47c57e890b5ea8).
-- Jonas Paulo preparou o Compose persistente de apresentação. [Commit adc23ac](https://github.com/lfernandonassau/NBF202602011/commit/adc23aca362fb9ab571b8d439554f77d28d0d2f6).
+- Jonas Paulo preparou o ambiente persistente com Docker Compose. [Commit adc23ac](https://github.com/lfernandonassau/NBF202602011/commit/adc23aca362fb9ab571b8d439554f77d28d0d2f6).
 - João Pedro adicionou migrações Flyway e validação do esquema. [Commit fc88b66](https://github.com/lfernandonassau/NBF202602011/commit/fc88b667bfc6e7863bab797f80c0c5935ed003d0).
 - Fabricio Henrique tratou o fechamento de reservas com ponto inativo. [Commit 162dfa7](https://github.com/lfernandonassau/NBF202602011/commit/162dfa75728f6474c75d6ccaa5ea968602640190).
 - Ikky07 preservou o histórico na reativação de datas. [Commit 9c69eff](https://github.com/lfernandonassau/NBF202602011/commit/9c69effcd51a157b62c0211dfd1531e3bc378c10).
@@ -235,13 +230,13 @@ Exemplos de contribuições identificadas no histórico do backend pelos nomes e
 ## Limitações conhecidas
 
 - A distribuição implementada é manual, por faculdade e motorista. GPS, otimização de rota, assentos, lotação e atribuição de veículos físicos estão fora do escopo.
-- A revisão ou anulação de suspensões e a sinalização de possíveis advertências duplicadas constam da especificação como capacidades pendentes nesta revisão.
+- A [API legada de suspensões](docs/API_BACKEND.md#suspensões-e-advertências-no-checkout) está disponível no checkout. O [contrato v1.3](docs/API_BACKEND.md#suspensões-previstas-na-v13) descreve a substituição planejada.
 - O roteiro Postman cobre uma parte da API. Distribuição, calendário, avisos e suspensões podem ser explorados pelo Swagger ou pelos testes de integração.
 - Os fluxos que dependem de receber e-mail exigem chave para ações de conta e SMTP configurado. Os demais fluxos podem ser reproduzidos com bootstrap e cadastro administrativo direto.
 
 ## Documentação complementar
 
-- [Contratos HTTP e exemplos](docs/API_BACKEND.md) · [Especificação técnica e funcional v1.2](docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md)
+- [Contratos HTTP e exemplos](docs/API_BACKEND.md) · [Especificação técnica e funcional v1.3](docs/MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_3.md)
 - [Bootstrap ADMIN no Compose](docs/BOOTSTRAP_ADMIN.md#provisionar-no-docker-compose) · [Runbook de migração de bancos legados](docs/MIGRACAO_BANCO_LEGADO.md)
 - [Ações de conta](docs/ACOES_DE_CONTA.md) · [Cadastro público e reemissão](docs/API_BACKEND.md#cadastro-público) · [Outbox](docs/RUNBOOK_EMAIL_OUTBOX.md)
 

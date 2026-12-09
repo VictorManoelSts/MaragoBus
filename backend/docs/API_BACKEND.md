@@ -1,6 +1,6 @@
 # Contratos HTTP do backend
 
-Guia de integração do frontend com o backend MaragoBus. Consulte os esquemas e a lista de operações no [Swagger/OpenAPI](../README.md#swagger-e-jwt-bearer) e as decisões de negócio na [especificação v1.2](MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md). Para experimentar os fluxos documentados, consulte o [guia Postman](postman/README.md).
+Guia de integração do frontend com o backend MaragoBus. Consulte os esquemas e a lista de operações no [Swagger/OpenAPI](../README.md#swagger-e-postman) e as decisões de negócio na [especificação v1.3](MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_3.md). Para experimentar os fluxos documentados, consulte o [guia Postman](postman/README.md).
 
 ## Autenticação e sessão
 
@@ -30,9 +30,9 @@ Com a troca pendente, o token permite consultar a sessão, trocar a senha e ence
 
 | Papel regular | Acesso principal |
 | --- | --- |
-| `ADMIN` | Catálogos, usuários, calendário, avisos administrativos, decisões de cadastro e disciplina, consulta da distribuição e do histórico |
+| `ADMIN` | Catálogos, usuários, calendário, avisos administrativos, decisões de cadastro e gestão de suspensões legadas, consulta da distribuição e do histórico |
 | `ALUNO` | Catálogos ativos, próprio perfil acadêmico, reservas próprias, avisos elegíveis e distribuição publicada para sua reserva confirmada de hoje |
-| `MOTORISTA` | Consultas operacionais, distribuição e criação de solicitações de advertência |
+| `MOTORISTA` | Consultas operacionais e distribuição. O fluxo de advertências ainda existe no checkout |
 
 ## Catálogos ADMIN
 
@@ -223,7 +223,7 @@ A oferta e o ponto padrão precisam estar ativos. A conta passa a existir após 
 - A reemissão bloqueia a linha pelo hash atual. Quando duas chamadas concorrem com o mesmo código e uma confirma, a outra recebe `404`. O backend gera um código aleatório, substitui o hash armazenado pelo SHA-256 do novo código e incrementa o contador. Uma verificação bem-sucedida consome o código e limpa seu hash e seu prazo.
 - A emissão inicial e a reemissão gravam a solicitação e enfileiram o código em envelope AES-GCM na mesma transação, com o template `VERIFICACAO_EMAIL_CADASTRO`. Falha ao enfileirar desfaz a operação, inclusive a troca de hash e o incremento na reemissão. Após o commit, o worker só envia se o hash corresponder ao código vigente, o destinatário corresponder ao e-mail e a solicitação ainda estiver pendente de verificação, com ambos os prazos em aberto. Consulte o [runbook da outbox](RUNBOOK_EMAIL_OUTBOX.md).
 
-A DEC-048 prevê verificação por corpo JSON. Até essa mudança, use o parâmetro de consulta e evite registrar a URL com o código em logs ou telemetria. As decisões DEC-006, DEC-007 e DEC-048 e a regra de outbox estão no [§14 da especificação v1.2](MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_2.md#14-cadastro-público-e-comunicação).
+A DEC-048 prevê verificação por corpo JSON. Até essa mudança, use o parâmetro de consulta e evite registrar a URL com o código em logs ou telemetria. As decisões DEC-006, DEC-007 e DEC-048 e a regra de outbox estão no [§14 da especificação v1.3](MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_3.md#14-cadastro-público-e-comunicação).
 
 ## Ações de conta
 
@@ -241,10 +241,32 @@ As confirmações públicas em `POST /api/auth/recuperacao-senha/confirmacao`, `
 
 | Módulo | Rotas implementadas |
 | --- | --- |
-| Advertências | MOTORISTA usa `POST /api/solicitacoes-advertencia`. ADMIN usa `GET /api/solicitacoes-advertencia/pendentes` e `POST /api/solicitacoes-advertencia/{id}/aprovar` ou `/{id}/recusar`. |
-| Suspensões | ADMIN usa `GET /api/suspensoes`, `GET /api/suspensoes/alunos/{alunoId}` e `POST /api/suspensoes/{id}/duracao`. |
 | Avisos | ADMIN usa `POST` e `GET /api/avisos`, `PUT /api/avisos/{id}`, `GET /api/avisos/{id}/historico` e `POST /api/avisos/{id}/arquivar`. ALUNO usa `GET /api/avisos/aluno` e `POST /api/avisos/{id}/leitura`. |
 
 As listagens de avisos usam `page=0` e `size=10` por padrão, com `size` de 1 a 50. A listagem ADMIN exclui avisos arquivados por padrão e aceita `incluirArquivados=true`. O histórico de um aviso retorna uma lista sem paginação.
 
 A interface de avisos publica diretamente e oferece edição, histórico, arquivamento e leitura. O fluxo de rascunhos previsto na v1.2 e a prontidão para retorno do transporte ainda não têm operações HTTP.
+
+## Suspensões e advertências no checkout
+
+Até a implementação da v1.3, MOTORISTA registra solicitações em `POST /api/solicitacoes-advertencia`. ADMIN consulta `GET /api/solicitacoes-advertencia/pendentes` e decide com `POST /api/solicitacoes-advertencia/{id}/aprovar` ou `/{id}/recusar`. A API legada de suspensão oferece a ADMIN `GET /api/suspensoes`, `GET /api/suspensoes/alunos/{alunoId}` e `POST /api/suspensoes/{id}/duracao`. As rotas de advertência e de definição inicial de duração serão retiradas junto com o fluxo legado.
+
+## Suspensões previstas na v1.3
+
+**Contrato previsto.** Regras no [§8 da especificação](MaragoBus_Especificacao_Tecnica_Funcional_Backend_v1_3.md#8-suspensões-administrativas).
+
+| Método e rota | Perfil | Entrada e sucesso |
+|---|---|---|
+| `POST /api/suspensoes` | ADMIN | `{"alunoId":"<uuid>","duracaoDias":3,"justificativa":"<motivo>"}`. Retorna `201`, `Location: /api/suspensoes/{id}` e detalhe administrativo. |
+| `GET /api/suspensoes` | ADMIN | Lista paginada de suspensões. Filtro opcional `status`. |
+| `GET /api/suspensoes/alunos/{alunoId}` | ADMIN | Histórico paginado do aluno indicado. |
+| `GET /api/suspensoes/{id}` | ADMIN | Detalhe de uma suspensão. |
+| `GET /api/suspensoes/{id}/eventos` | ADMIN | Eventos paginados com autoria e correlação. |
+| `PATCH /api/suspensoes/{id}/duracao` | ADMIN | `{"duracaoDias":2,"justificativa":"<motivo>","versao":1}`. Retorna `200` com detalhe atualizado. |
+| `POST /api/suspensoes/{id}/anulacao` | ADMIN | `{"justificativa":"<motivo>","versao":2}`. Retorna `200` com detalhe atualizado. |
+| `GET /api/alunos/me/suspensoes` | ALUNO | Histórico paginado do titular, derivado da sessão. |
+| `GET /api/alunos/me/suspensoes/aviso` | ALUNO | `200` com aviso vigente ou `204` quando ausente. |
+
+As listagens seguem `page=0`, `size=10` e limite de 50 itens, com ordenação por instante decrescente e ID como desempate. Listas vazias retornam `200`. Detalhe e histórico retornam `id`, `status`, `duracaoDias`, `diasCumpridos`, `justificativaAplicacao`, `aplicadaEm`, `dataInicio`, `dataFimPrevista`, `previsaoRetorno` e `finalizadaEm`. Datas usam ISO 8601 e instantes incluem fuso ou offset. O detalhe ADMIN acrescenta `alunoId`, `administradorAplicadorId` e `versao`. A projeção do aluno inclui as revisões e a eventual anulação com motivo, instante e alteração relevante. A trilha de autoria é exclusiva da consulta administrativa. O aviso apresenta o ID da suspensão, estado, justificativa de aplicação, duração e previsão de retorno.
+
+Erros seguem `ProblemDetail`. Retornar `400` para corpo inválido, duração fora de 1 a 5 ou justificativa ausente ou vazia, `401` para falta de autenticação, `403` para perfil proibido, `404` para suspensão ou aluno inexistente e `409` para aluno inelegível, suspensão programada ou ativa preexistente, estado terminal, total abaixo dos dias cumpridos ou versão obsoleta. Uma reserva para data abrangida retorna `409` mesmo quando a suspensão ainda estiver programada.
